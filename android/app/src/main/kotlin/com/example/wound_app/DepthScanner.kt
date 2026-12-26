@@ -230,8 +230,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         }
 
         private fun report(frame: Frame) {
-            val points = runCatching { depthPoints(frame) }.getOrDefault(FloatArray(0))
             val (w, h) = frame.camera.imageIntrinsics.imageDimensions
+            val points = runCatching { depthPoints(frame, w, h) }.getOrDefault(FloatArray(0))
             val near = (points.indices step 3).filter {
                 abs(points[it] - w / 2f) < h * 0.15f && abs(points[it + 1] - h / 2f) < h * 0.15f
             }.map { points[it + 2] }.sorted()
@@ -247,13 +247,14 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
 
         private fun capture(s: Session, frame: Frame): Map<String, Any> {
             if (depth && frame.camera.trackingState != TrackingState.TRACKING) throw notReady()
-            val points = if (depth) depthPoints(frame) else FloatArray(0)
-            if (depth && points.isEmpty()) throw notReady()
             val lens = frame.camera.imageIntrinsics
             val rotation = (activity.getSystemService(CameraManager::class.java))
                 .getCameraCharacteristics(s.cameraConfig.cameraId)
                 .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             frame.acquireCameraImage().use { image ->
+                val points =
+                    if (depth) depthPoints(frame, image.width, image.height) else FloatArray(0)
+                if (depth && points.isEmpty()) throw notReady()
                 // 只留中央，保持原始解析度。座標都改成以裁切後的左上角為準。
                 val side = min(CROP, min(image.width, image.height)) / 2 * 2
                 val left = (image.width - side) / 4 * 2
@@ -272,6 +273,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                         "焦距 ${lens.focalLength.toList()}，中心 ${lens.principalPoint.toList()}，" +
                         "裁切 $left,$top,$side，旋轉 $rotation，深度點 ${points.size / 3}",
                 )
+                if (abs(sx / sy - 1) > 0.01) throw ScanError("depth", "鏡頭資料跟照片的比例不同，無法量測")
                 return mapOf(
                     "photo" to jpeg(image, left, top, side),
                     "side" to side,
@@ -285,8 +287,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             }
         }
 
-        /** 可信的深度點：相機影像座標 x、y 與深度（公釐），三個一組。 */
-        private fun depthPoints(frame: Frame): FloatArray {
+        /** 可信的深度點：在 [width]×[height] 影像上的座標 x、y 與深度（公釐），三個一組。 */
+        private fun depthPoints(frame: Frame, width: Int, height: Int): FloatArray {
             frame.acquireRawDepthImage16Bits().use { depth ->
                 frame.acquireRawDepthConfidenceImage().use { confidence ->
                     val w = depth.width
@@ -309,10 +311,14 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                     val pixels = FloatArray(texture.size)
                     frame.transformCoordinates2d(
                         Coordinates2d.TEXTURE_NORMALIZED, texture.toFloatArray(),
-                        Coordinates2d.IMAGE_PIXELS, pixels,
+                        Coordinates2d.IMAGE_NORMALIZED, pixels,
                     )
                     return FloatArray(depths.size * 3) {
-                        if (it % 3 == 2) depths[it / 3] else pixels[it / 3 * 2 + it % 3]
+                        when (it % 3) {
+                            0 -> pixels[it / 3 * 2] * width
+                            1 -> pixels[it / 3 * 2 + 1] * height
+                            else -> depths[it / 3]
+                        }
                     }
                 }
             }

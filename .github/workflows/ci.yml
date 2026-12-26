@@ -132,6 +132,9 @@ jobs:
             sleep 2
           done
           wait "$test_pid"
+      - name: 顯示 AR 鏡頭數值
+        if: matrix.test == 'ar_test' && !cancelled()
+        run: timeout 60 "$ANDROID_HOME/platform-tools/adb" logcat -d -s wound-depth || true
       - name: 失敗時顯示裝置紀錄
         if: failure()
         run: |
