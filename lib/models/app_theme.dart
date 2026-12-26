@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'wound_record.dart';
+import 'healing_status.dart';
 
 /// 集中管理的設計 token，對應線框稿定下的視覺語言：
 /// - 主色藍 + 醫療綠，卡片式列表
@@ -85,11 +85,11 @@ class StatusStyle {
   static StatusStyle of(HealingStatus status) {
     return switch (status) {
       HealingStatus.good => const StatusStyle(
-          color: AppTheme.good, bg: AppTheme.goodBg, emoji: '🟢', label: '良好'),
+          color: AppTheme.good, bg: AppTheme.goodBg, emoji: '🟢', label: '正常好轉'),
       HealingStatus.stagnant => const StatusStyle(
-          color: AppTheme.warn, bg: AppTheme.warnBg, emoji: '🟡', label: '觀察'),
+          color: AppTheme.warn, bg: AppTheme.warnBg, emoji: '🟡', label: '繼續觀察'),
       HealingStatus.deteriorating => const StatusStyle(
-          color: AppTheme.bad, bg: AppTheme.badBg, emoji: '🔴', label: '惡化'),
+          color: AppTheme.bad, bg: AppTheme.badBg, emoji: '🔴', label: '看醫生'),
     };
   }
 }

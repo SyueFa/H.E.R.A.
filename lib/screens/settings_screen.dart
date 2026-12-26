@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
+import '../services/assessment_store.dart';
 import '../services/user_settings_service.dart';
+import '../services/wound_pipeline.dart';
+import 'capture_screen.dart';
 
 /// 「我的」頁面：本機端的個人化設定（不是雲端帳號系統，
 /// 這個 App 走離線優先設計，所有資料只存在裝置本機）。
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final AssessmentStore store;
+  const SettingsScreen({super.key, required this.store});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -26,11 +30,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     final name = await _settings.getDisplayName();
     final notif = await _settings.getNotificationsEnabled();
+    if (!mounted) return;
     setState(() {
       _nameController.text = name;
       _notificationsEnabled = notif;
       _loading = false;
     });
+  }
+
+  Future<void> _calibrate() async {
+    final done = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CaptureScreen<bool>(
+          title: '補光校正',
+          hint: '在暗處對準一張空白的白紙，讓白紙填滿畫面，距離約 20 公分。',
+          onCaptured: (capture, {required force}) async {
+            final field = await const WoundPipeline().flatField(capture);
+            await widget.store.saveFlatField(field);
+            return true;
+          },
+        ),
+      ),
+    );
+    if (done == true && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('補光校正完成')));
+    }
   }
 
   @override
@@ -97,6 +123,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     },
                   ),
                 ),
+                const SizedBox(height: 12),
+                Card(
+                  child: ListTile(
+                    title: const Text('補光校正'),
+                    subtitle: const Text('對白紙拍一次，讓顏色判讀更準。換手機要重做。'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _calibrate,
+                  ),
+                ),
                 const SizedBox(height: 24),
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 4),
@@ -121,7 +156,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Text(
                         '這是一個概念驗證（proof of concept）應用，'
                         '判讀邏輯參考 PUSH Tool 概念自行設計，非官方醫療量表。'
-                        '所有資料僅儲存於本機裝置，不會上傳雲端。',
+                        '判讀在手機上完成，本 App 不會把照片或紀錄上傳到雲端。',
                         style: TextStyle(fontSize: 12, color: AppTheme.inkSoft, height: 1.6),
                       ),
                     ],

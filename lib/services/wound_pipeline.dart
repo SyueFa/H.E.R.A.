@@ -1,0 +1,150 @@
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math';
+import 'dart:typed_data';
+import 'package:image/image.dart' as img;
+import '../imaging/area_estimation.dart';
+import '../imaging/color_math.dart';
+import '../imaging/pixel_mask.dart';
+import '../imaging/skin_reference.dart';
+import '../imaging/tissue_analysis.dart';
+import '../imaging/torch_capture.dart';
+import '../imaging/wound_segmentation.dart';
+import 'capture_service.dart';
+
+/// 處理完的連拍，加上可以顯示的照片。
+class ProcessedCapture {
+  final CaptureResult result;
+
+  /// 跟分析影像同尺寸的補光照片（JPEG），遮罩座標可以直接對應。
+  final Uint8List photo;
+
+  const ProcessedCapture(this.result, this.photo);
+
+  int get width => result.torchOnly.width;
+  int get height => result.torchOnly.height;
+}
+
+/// 最後的量測結果。
+typedef WoundMeasurement = ({
+  AreaEstimate area,
+  Map<TissueClass, double> tissue,
+  bool skinChanged,
+});
+
+/// 影像運算都在另一個 isolate 執行，畫面才不會卡住。
+class WoundPipeline {
+  const WoundPipeline();
+
+  Future<ProcessedCapture> process(CaptureShots shots, Float32List? flatField) {
+    return Isolate.run(() {
+      List<img.Image> load(List<String> paths) => [
+            for (final path in paths) toWorkingSize(_decode(path)),
+          ];
+      final torch = load(shots.torch);
+      return ProcessedCapture(
+        processCapture(
+          torch: torch,
+          ambientBefore: load(shots.ambientBefore),
+          ambientAfter: load(shots.ambientAfter),
+          flatField: flatField,
+        ),
+        img.encodeJpg(torch.first, quality: 90),
+      );
+    });
+  }
+
+  Future<Float32List> flatField(ProcessedCapture capture) =>
+      Isolate.run(() => buildFlatField(capture.result.torchOnly));
+
+  Future<Rgb> baselineSkin(ProcessedCapture capture, {required bool force}) =>
+      Isolate.run(
+        () => measureBaselineSkin(
+          capture.result,
+          skinFrame(capture.width, capture.height),
+          force: force,
+        ),
+      );
+
+  /// 自動找傷口邊界。
+  Future<PixelMask> segment(
+    ProcessedCapture capture,
+    PixelRect box,
+    Rgb baselineSkin,
+  ) =>
+      Isolate.run(
+        () => segmentByDeltaE(_normalize(capture.result, box, baselineSkin))
+            .mask,
+      );
+
+  /// 用使用者確認過的範圍計算顏色比例與面積。
+  Future<WoundMeasurement> measure(
+    ProcessedCapture capture,
+    PixelRect box,
+    Rgb baselineSkin,
+    PixelMask mask, {
+    CameraGeometry? geometry,
+  }) =>
+      Isolate.run(() {
+        final wound =
+            _normalize(capture.result, box, baselineSkin, knownWound: mask);
+        return (
+          area: estimateArea(
+            maskPixels: mask.count,
+            imageLongSide: max(mask.width, mask.height),
+            geometry: geometry,
+          ),
+          tissue: analyzeTissue(wound, mask),
+          skinChanged: wound.skinChanged,
+        );
+      });
+
+  /// 健康皮膚對準框：畫面正中央，邊長是短邊的 [skinFrameRatio]。
+  static const skinFrameRatio = 0.35;
+  static PixelRect skinFrame(int width, int height) {
+    final side = (min(width, height) * skinFrameRatio).round();
+    final left = (width - side) ~/ 2, top = (height - side) ~/ 2;
+    return PixelRect(left, top, left + side, top + side);
+  }
+
+  static NormalizedWound _normalize(
+    CaptureResult capture,
+    PixelRect box,
+    Rgb baselineSkin, {
+    PixelMask? knownWound,
+  }) {
+    final wound =
+        normalizeBySkin(capture, box, baselineSkin, knownWound: knownWound);
+    if (!wound.skinChanged) return wound;
+    // 周圍膚色變化大時，照周圍校色會把紅腫抵消掉，改成只校正亮度。
+    return normalizeBySkin(capture, box, baselineSkin,
+        knownWound: knownWound, useBaselineColor: true);
+  }
+
+  static img.Image _decode(String path) {
+    final decoded = img.decodeImage(File(path).readAsBytesSync());
+    if (decoded == null) throw const FormatException('照片無法讀取');
+    return decoded;
+  }
+}
+
+/// 遮罩存成黑白 PNG。
+Uint8List encodeMask(PixelMask mask) {
+  final out = img.Image(width: mask.width, height: mask.height, numChannels: 1);
+  var i = 0;
+  for (final p in out) {
+    p.r = mask.data[i++] * 255;
+  }
+  return img.encodePng(out);
+}
+
+PixelMask? decodeMask(Uint8List bytes) {
+  final image = img.decodePng(bytes);
+  if (image == null) return null;
+  final mask = PixelMask(image.width, image.height);
+  var i = 0;
+  for (final p in image) {
+    mask.data[i++] = p.r > 127 ? 1 : 0;
+  }
+  return mask;
+}

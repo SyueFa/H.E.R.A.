@@ -6,9 +6,8 @@ import 'package:hera/imaging/area_estimation.dart';
 import 'package:hera/imaging/tissue_analysis.dart';
 import 'package:hera/models/assessment.dart';
 import 'package:hera/models/questionnaire.dart';
-import 'package:hera/models/wound_record.dart';
+import 'package:hera/models/healing_status.dart';
 import 'package:hera/services/assessment_store.dart';
-import 'package:hera/services/sqlite_storage_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -80,16 +79,28 @@ void main() {
   });
 
   test('從版本 2 升級後保留舊檔案，缺的資料是空的', () async {
-    final old = SqliteStorageService();
-    final profile = await old.createProfile('舊傷口');
     final path = p.join(docs.path, AssessmentStore.fileName);
-    await (await openDatabase(path)).close();
+    final old = await openDatabase(
+      path,
+      version: 2,
+      onCreate: (db, _) async {
+        await db.execute('CREATE TABLE wound_profiles '
+            '(id TEXT PRIMARY KEY, label TEXT NOT NULL, created_at TEXT NOT NULL)');
+        await db.execute('CREATE TABLE wound_records (id TEXT PRIMARY KEY)');
+      },
+    );
+    await old.insert('wound_profiles',
+        {'id': 'old', 'label': '舊傷口', 'created_at': '2026-08-30T00:00:00.000'});
+    await old.insert('wound_records', {'id': 'r1'});
+    await old.close();
 
     final store = AssessmentStore();
     final c = (await store.getCases()).single;
-    expect(c.id, profile.id);
+    expect(c.id, 'old');
     expect(c.label, '舊傷口');
     expect(c.isReady, false);
     expect(await store.getAssessments(c.id), isEmpty);
+    final db = await openDatabase(path);
+    expect(await db.query('wound_records'), hasLength(1));
   });
 }

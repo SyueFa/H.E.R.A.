@@ -1,0 +1,204 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import '../imaging/pixel_mask.dart';
+import '../imaging/torch_capture.dart';
+import '../models/assessment.dart';
+import '../models/questionnaire.dart';
+import '../services/assessment_store.dart';
+import '../services/healing_assessor.dart';
+import '../services/photo_storage_service.dart';
+import '../services/wound_detector.dart';
+import '../services/wound_pipeline.dart';
+import 'box_select_screen.dart';
+import 'capture_screen.dart';
+import 'case_form_screen.dart';
+import 'mask_edit_screen.dart';
+import 'result_screen.dart';
+import 'symptom_screen.dart';
+
+/// 依序帶使用者走完建檔與追蹤的每個畫面。任何一步按返回都會中止，
+/// 不會留下不完整的紀錄。
+class FollowUpFlow {
+  final AssessmentStore store;
+  final WoundDetector detector;
+  static const _pipeline = WoundPipeline();
+  static const _hint = '鏡頭距離約 20 公分、正對拍攝。補光燈會自動開關，請拿穩不要動。';
+
+  const FollowUpFlow({required this.store, required this.detector});
+
+  Future<T?> _push<T>(BuildContext context, Widget screen) =>
+      Navigator.push<T>(context, MaterialPageRoute(builder: (_) => screen));
+
+  /// 新增檔案，或補齊舊檔案缺少的資料與基準照。
+  Future<WoundCase?> prepare(BuildContext context, [WoundCase? existing]) async {
+    WoundCase? current = existing;
+    if (current?.injuredOn == null || current?.type == null) {
+      current = await _push<WoundCase>(
+          context, CaseFormScreen(store: store, existing: existing));
+    }
+    if (current == null || current.baselineSkin != null) return current;
+    final flatField = await store.getFlatField();
+    if (!context.mounted) return null;
+
+    final base = current;
+    return _push<WoundCase>(
+      context,
+      CaptureScreen<WoundCase>(
+        title: '拍健康皮膚',
+        hint: '把框對準傷口旁邊的健康皮膚，避開毛髮和痣。\n$_hint',
+        showCenterFrame: true,
+        flatField: flatField,
+        skippable: const {RetakeReason.notSkin, RetakeReason.skinUneven},
+        onCaptured: (capture, {required force}) async {
+          final skin = await _pipeline.baselineSkin(capture, force: force);
+          final updated =
+              base.copyWith(baselineSkin: skin, baselineForced: force);
+          await store.saveCase(updated);
+          return updated;
+        },
+      ),
+    );
+  }
+
+  Future<void> run(BuildContext context, WoundCase selected) async {
+    final wound = await prepare(context, selected);
+    if (wound == null || !wound.isReady) return;
+    final flatField = await store.getFlatField();
+    final history = await store.getAssessments(wound.id);
+    if (!context.mounted) return;
+
+    final capture = await _push<ProcessedCapture>(
+      context,
+      CaptureScreen<ProcessedCapture>(
+        title: '拍攝：${wound.label}',
+        hint: _hint,
+        flatField: flatField,
+        onCaptured: (capture, {required force}) async => capture,
+      ),
+    );
+    if (capture == null || !context.mounted) return;
+
+    try {
+      final assessment = await _analyze(context, wound, capture, history);
+      if (assessment == null || !context.mounted) return;
+      await _push<void>(context, ResultScreen(assessment: assessment));
+    } on RetakeException catch (e) {
+      if (context.mounted) _notify(context, e.reason.message);
+    } catch (e) {
+      if (context.mounted) _notify(context, '分析失敗，這次沒有儲存：$e');
+    }
+  }
+
+  Future<Assessment?> _analyze(
+    BuildContext context,
+    WoundCase wound,
+    ProcessedCapture capture,
+    List<Assessment> history,
+  ) async {
+    final detected =
+        await _detect(capture);
+    if (!context.mounted) return null;
+    final box = await _push<PixelRect>(
+      context,
+      BoxSelectScreen(
+        photo: capture.photo,
+        width: capture.width,
+        height: capture.height,
+        detected: detected,
+      ),
+    );
+    if (box == null || !context.mounted) return null;
+
+    PixelMask automatic;
+    String? notice;
+    try {
+      automatic = await _pipeline.segment(capture, box, wound.baselineSkin!);
+    } on RetakeException catch (e) {
+      if (e.reason != RetakeReason.noWound) rethrow;
+      // 找不到就交給使用者自己塗，不能把整個框當成傷口。
+      automatic = PixelMask(capture.width, capture.height);
+      notice = '自動找不到傷口邊界，請用筆刷塗出傷口範圍。';
+    }
+    final previous = await _previousMask(history, capture);
+    if (!context.mounted) return null;
+    final mask = await _push<PixelMask>(
+      context,
+      MaskEditScreen(
+        photo: capture.photo,
+        automatic: automatic,
+        previous: previous,
+        notice: notice,
+      ),
+    );
+    if (mask == null) return null;
+    final measured =
+        await _pipeline.measure(capture, box, wound.baselineSkin!, mask);
+    if (!context.mounted) return null;
+
+    final symptoms =
+        await _push<Set<WarningSymptom>>(context, const SymptomScreen());
+    if (symptoms == null) return null;
+
+    final now = DateTime.now();
+    final measurement = Measurement(
+        capturedAt: now, area: measured.area, tissue: measured.tissue);
+    final verdict = HealingAssessor().assess(
+      current: measurement,
+      history: [for (final a in history) a.measurement],
+      injuredOn: wound.injuredOn!,
+      symptoms: symptoms,
+      surroundingSkinChanged: measured.skinChanged,
+    );
+    final id = now.microsecondsSinceEpoch.toString();
+    final photos = PhotoStorageService();
+    final assessment = Assessment(
+      id: id,
+      caseId: wound.id,
+      measurement: measurement,
+      symptoms: symptoms,
+      caveats: {
+        Caveat.approximateColor,
+        if (!capture.result.flatFieldApplied) Caveat.noFlatField,
+        if (wound.baselineForced) Caveat.forcedBaseline,
+        if (measured.area.cm2 == null)
+          Caveat.noRealArea
+        else if (!measured.area.reliable)
+          Caveat.uncalibratedDistance,
+        if (measured.skinChanged) Caveat.surroundingSkinChanged,
+      },
+      status: verdict.status,
+      reasons: verdict.reasons,
+      photoPath: await photos.save('$id.jpg', capture.photo),
+      maskPath: await photos.save('${id}_mask.png', encodeMask(mask)),
+    );
+    await store.saveAssessment(assessment);
+    return assessment;
+  }
+
+  /// 自動偵測只是輔助，失敗就讓使用者自己畫框。
+  Future<List<PixelRect>> _detect(ProcessedCapture c) async {
+    try {
+      return await detector.detect(c.photo, c.width, c.height);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<PixelMask?> _previousMask(
+      List<Assessment> history, ProcessedCapture capture) async {
+    final path = history.lastOrNull?.maskPath;
+    if (path == null) return null;
+    try {
+      final mask = decodeMask(await File(path).readAsBytes());
+      final sameSize =
+          mask?.width == capture.width && mask?.height == capture.height;
+      return sameSize ? mask : null;
+    } on FileSystemException catch (_) {
+      return null;
+    }
+  }
+
+  void _notify(BuildContext context, String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+}

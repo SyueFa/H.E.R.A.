@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
-import '../services/storage_service.dart';
-import '../services/sqlite_storage_service.dart';
+import '../services/assessment_store.dart';
+import '../services/wound_detector.dart';
+import 'follow_up_flow.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
 
-/// App 的根層外殼：在這裡建立「只有一份」的 StorageService 實例，
+/// App 的根層外殼：在這裡建立「只有一份」的 AssessmentStore 實例，
 /// 往下傳給各個分頁共用，並提供底部導覽在「檔案」「我的」之間切換。
 class RootShell extends StatefulWidget {
   const RootShell({super.key});
@@ -15,16 +16,22 @@ class RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<RootShell> {
-  // 真正寫入手機檔案系統的 SQLite 資料庫，取代先前的記憶體 stub，
-  // 關掉 App 資料不會消失。
-  final StorageService _storage = SqliteStorageService();
+  final _store = AssessmentStore();
+  final _detector = WoundDetector();
+  late final _flow = FollowUpFlow(store: _store, detector: _detector);
   int _tabIndex = 0;
+
+  @override
+  void dispose() {
+    _detector.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final pages = [
-      HomeScreen(storage: _storage),
-      const SettingsScreen(),
+      HomeScreen(store: _store, flow: _flow),
+      SettingsScreen(store: _store),
     ];
 
     return Scaffold(
