@@ -53,6 +53,9 @@ jobs:
             sleep "$delay"
           done
           flutter build apk --debug
+      - name: 編譯正式版
+        # 正式版會移除沒用到的程式碼，設定錯誤只有這裡看得出來。
+        run: flutter build apk --release --target-platform android-arm64
       - name: 原生程式單元測試
         run: cd android && ./gradlew :app:testDebugUnitTest
 

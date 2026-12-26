@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
 import '../services/android_capture_service.dart';
 import '../services/assessment_store.dart';
+import '../services/reminder_service.dart';
 import '../services/user_settings_service.dart';
 import '../services/wound_pipeline.dart';
 import 'capture_screen.dart';
@@ -11,7 +12,9 @@ import 'capture_screen.dart';
 /// 這個 App 走離線優先設計，所有資料只存在裝置本機）。
 class SettingsScreen extends StatefulWidget {
   final AssessmentStore store;
-  const SettingsScreen({super.key, required this.store});
+  final ReminderService reminders;
+  const SettingsScreen(
+      {super.key, required this.store, required this.reminders});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -142,16 +145,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     border: Border.all(color: AppTheme.line),
                   ),
                   child: SwitchListTile(
-                    title: const Text('就醫提醒推播'),
+                    title: const Text('擦藥提醒通知'),
                     subtitle: const Text(
-                      '連續判定為觀察或惡化時提醒回診',
+                      '提醒時間在首頁每個傷口的選單裡設定',
                       style: TextStyle(fontSize: 11.5, color: AppTheme.inkSoft),
                     ),
                     activeThumbColor: AppTheme.blue,
                     value: _notificationsEnabled,
-                    onChanged: (value) {
+                    onChanged: (value) async {
                       setState(() => _notificationsEnabled = value);
-                      _settings.setNotificationsEnabled(value);
+                      await _settings.setNotificationsEnabled(value);
+                      widget.reminders.sync().ignore();
                     },
                   ),
                 ),

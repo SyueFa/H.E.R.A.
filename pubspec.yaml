@@ -31,10 +31,10 @@ dependencies:
   # 趨勢折線圖
   fl_chart: ^0.69.0
 
-  # 字體
-
   # 通知
   flutter_local_notifications: ^17.2.2
+  timezone: ^0.9.4
+  flutter_timezone: ^5.0.0
 
   cupertino_icons: ^1.0.8
 

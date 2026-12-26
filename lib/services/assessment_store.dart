@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -9,13 +10,16 @@ import '../models/assessment.dart';
 import '../models/questionnaire.dart';
 import '../models/healing_status.dart';
 
+/// 每天的擦藥提醒，[minutes] 是從午夜起算的分鐘數。
+typedef Reminder = ({String caseId, String label, int minutes});
+
 /// 傷口檔案與追蹤紀錄的本機資料庫。
 ///
 /// 跟舊版共用同一個檔案。舊的 wound_records 全部是示範用的亂數，
 /// 不會帶進新的紀錄表，但保留在資料庫裡不刪除。
 class AssessmentStore {
   static const fileName = 'wound_app.db';
-  static const version = 5;
+  static const version = 6;
 
   Future<Database>? _opening;
   late String _docsPath;
@@ -38,11 +42,13 @@ class AssessmentStore {
         await _addVersion3(db);
         await _addVersion4(db);
         await _addVersion5(db);
+        await _addVersion6(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 3) await _addVersion3(db);
         if (oldVersion < 4) await _addVersion4(db);
         if (oldVersion < 5) await _addVersion5(db);
+        if (oldVersion < 6) await _addVersion6(db);
       },
     );
   }
@@ -90,6 +96,23 @@ class AssessmentStore {
 
   Future<void> _addVersion5(Database db) =>
       db.execute('ALTER TABLE assessments ADD COLUMN depth_cm2 REAL');
+
+  Future<void> _addVersion6(Database db) async {
+    await db.execute('''
+      CREATE TABLE care_reminders (
+        case_id TEXT NOT NULL,
+        minutes INTEGER NOT NULL,
+        PRIMARY KEY (case_id, minutes)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE care_log (
+        case_id TEXT NOT NULL,
+        done_at TEXT NOT NULL,
+        PRIMARY KEY (case_id, done_at)
+      )
+    ''');
+  }
 
   Future<List<WoundCase>> getCases() async {
     final db = await _database;
@@ -155,6 +178,78 @@ class AssessmentStore {
     final db = await _database;
     await db.update('assessments', {'depth_cm2': cm2},
         where: 'id = ?', whereArgs: [assessmentId]);
+  }
+
+  Future<List<Reminder>> getReminders() async {
+    final db = await _database;
+    final rows = await db.rawQuery('''
+      SELECT r.case_id, p.label, r.minutes
+      FROM care_reminders r JOIN wound_profiles p ON p.id = r.case_id
+      ORDER BY r.minutes, p.created_at
+    ''');
+    return [
+      for (final r in rows)
+        (
+          caseId: r['case_id'] as String,
+          label: r['label'] as String,
+          minutes: r['minutes'] as int,
+        ),
+    ];
+  }
+
+  Future<void> saveReminders(String caseId, List<int> minutes) async {
+    final db = await _database;
+    await db.transaction((txn) async {
+      await txn.delete('care_reminders',
+          where: 'case_id = ?', whereArgs: [caseId]);
+      for (final m in minutes) {
+        await txn.insert('care_reminders', {'case_id': caseId, 'minutes': m});
+      }
+    });
+  }
+
+  /// 擦藥紀錄，由新到舊。
+  Future<List<DateTime>> getCareLog(String caseId) async {
+    final db = await _database;
+    final rows = await db.query('care_log',
+        where: 'case_id = ?', whereArgs: [caseId], orderBy: 'done_at DESC');
+    return [for (final r in rows) DateTime.parse(r['done_at'] as String)];
+  }
+
+  Future<void> addCareLog(String caseId, DateTime at) async {
+    final db = await _database;
+    await db.insert(
+        'care_log', {'case_id': caseId, 'done_at': at.toIso8601String()});
+  }
+
+  Future<void> removeCareLog(String caseId, DateTime at) async {
+    final db = await _database;
+    await db.delete('care_log',
+        where: 'case_id = ? AND done_at = ?',
+        whereArgs: [caseId, at.toIso8601String()]);
+  }
+
+  /// 刪除傷口檔案與它的所有紀錄、照片、提醒。無法復原。
+  Future<void> deleteCase(String caseId) async {
+    final db = await _database;
+    final records = await getAssessments(caseId);
+    await db.transaction((txn) async {
+      for (final table in ['assessments', 'care_reminders', 'care_log']) {
+        await txn.delete(table, where: 'case_id = ?', whereArgs: [caseId]);
+      }
+      await txn.delete('wound_profiles', where: 'id = ?', whereArgs: [caseId]);
+    });
+    for (final a in records) {
+      // 遮罩、提示點等附屬檔案都以紀錄編號開頭。
+      final folder = File(a.photoPath).parent;
+      if (!folder.existsSync()) continue;
+      await for (final file in folder.list()) {
+        final name = p.basename(file.path);
+        if (name == '${a.id}.jpg' || name.startsWith('${a.id}_')) {
+          await file.delete();
+        }
+      }
+    }
   }
 
   /// 補光分布圖跟著手機走，不屬於任何一個傷口。
