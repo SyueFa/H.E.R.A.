@@ -54,6 +54,60 @@ jobs:
           done
           flutter build apk --debug
 
+  device:
+    name: Android 模擬器測試
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SYSTEM_IMAGE: system-images;android-34;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: 安裝 Flutter
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: 開放硬體虛擬化
+        run: sudo chmod 666 /dev/kvm
+      - name: 建立並啟動模擬器
+        run: |
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$tools/sdkmanager" "$SYSTEM_IMAGE" emulator platform-tools > /dev/null
+          echo no | "$tools/avdmanager" create avd -n test -k "$SYSTEM_IMAGE" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
+            -camera-back emulated > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+      - name: 編譯並安裝
+        run: |
+          for delay in 45 90 0; do
+            flutter build apk --debug --target-platform android-x64 \
+              -t integration_test/device_test.dart && break
+            sleep "$delay"
+          done
+          "$ANDROID_HOME/platform-tools/adb" install -g build/app/outputs/flutter-apk/app-debug.apk
+      - name: 執行測試
+        run: |
+          flutter test integration_test/device_test.dart -d emulator-5554 &
+          test_pid=$!
+          # flutter test 會重新安裝 App，安裝後再補授予一次相機權限。
+          for _ in $(seq 1 200); do
+            "$ANDROID_HOME/platform-tools/adb" shell pm grant com.example.wound_app android.permission.CAMERA 2>/dev/null || true
+            kill -0 "$test_pid" 2>/dev/null || break
+            sleep 2
+          done
+          wait "$test_pid"
+      - name: 失敗時顯示裝置紀錄
+        if: failure()
+        run: |
+          tail -30 "$RUNNER_TEMP/emulator.log"
+          "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE 'wound|camera|flutter|onnx|AndroidRuntime' | tail -150
+
   ios:
     name: 編譯 iOS
     runs-on: macos-latest

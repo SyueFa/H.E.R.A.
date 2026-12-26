@@ -18,8 +18,9 @@ class ProcessedCapture {
 
   /// 跟分析影像同尺寸的補光照片（JPEG），遮罩座標可以直接對應。
   final Uint8List photo;
+  final CameraGeometry? geometry;
 
-  const ProcessedCapture(this.result, this.photo);
+  const ProcessedCapture(this.result, this.photo, {this.geometry});
 
   int get width => result.torchOnly.width;
   int get height => result.torchOnly.height;
@@ -50,6 +51,7 @@ class WoundPipeline {
           flatField: flatField,
         ),
         img.encodeJpg(torch.first, quality: 90),
+        geometry: shots.geometry,
       );
     });
   }
@@ -82,9 +84,8 @@ class WoundPipeline {
     ProcessedCapture capture,
     PixelRect box,
     Rgb baselineSkin,
-    PixelMask mask, {
-    CameraGeometry? geometry,
-  }) =>
+    PixelMask mask,
+  ) =>
       Isolate.run(() {
         final wound =
             _normalize(capture.result, box, baselineSkin, knownWound: mask);
@@ -92,7 +93,7 @@ class WoundPipeline {
           area: estimateArea(
             maskPixels: mask.count,
             imageLongSide: max(mask.width, mask.height),
-            geometry: geometry,
+            geometry: capture.geometry,
           ),
           tissue: analyzeTissue(wound, mask),
           skinChanged: wound.skinChanged,
