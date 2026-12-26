@@ -109,8 +109,10 @@ class _FieldTestScreenState extends State<FieldTestScreen> {
       ),
     );
     if (capture == null || !mounted) return null;
+    int? samMs;
     final mask = await outlineOnPhoto(
-        context, widget.sam, capture.photo, capture.width, capture.height);
+        context, widget.sam, capture.photo, capture.width, capture.height,
+        onSegmented: (t) => samMs = t.inMilliseconds);
     if (mask == null) return null;
     final area = estimateArea(
       maskPixels: mask.count,
@@ -130,6 +132,7 @@ class _FieldTestScreenState extends State<FieldTestScreen> {
       details: {
         ...record,
         'mask_pixels': mask.count,
+        'sam_ms': samMs,
         'iso': capture.settings?.iso,
         'exposure_ns': capture.settings?.exposureNs,
       },
@@ -140,8 +143,10 @@ class _FieldTestScreenState extends State<FieldTestScreen> {
     final shot = await Navigator.push<DepthPhoto>(
         context, MaterialPageRoute(builder: (_) => const DepthScanScreen()));
     if (shot == null || !mounted) return null;
+    int? samMs;
     final mask = await outlineOnPhoto(
-        context, widget.sam, shot.photo, shot.width, shot.height);
+        context, widget.sam, shot.photo, shot.width, shot.height,
+        onSegmented: (t) => samMs = t.inMilliseconds);
     if (mask == null) return null;
     final area =
         await compute((a) => measureDepthArea(a.$1, a.$2), (shot, mask));
@@ -153,7 +158,11 @@ class _FieldTestScreenState extends State<FieldTestScreen> {
       knownDistanceCm: _number(_distance),
       cm2: area.cm2,
       distanceCm: area.distanceCm,
-      details: {'residual': area.residual, 'points': area.points},
+      details: {
+        'residual': area.residual,
+        'points': area.points,
+        'sam_ms': samMs,
+      },
     );
   }
 
