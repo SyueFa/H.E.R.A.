@@ -128,7 +128,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
 
     /** 一次掃描。ARCore 與 OpenGL 都只在 [thread] 上使用。 */
     private inner class Scan {
-        private val entry = textures.createSurfaceTexture()
+        private val entry = main.createTexture(textures)
         private val ready = CompletableFuture<Unit>()
         private val request = AtomicReference<CompletableFuture<Map<String, Any>>?>()
         private val thread = Thread(::run, "wound-depth")

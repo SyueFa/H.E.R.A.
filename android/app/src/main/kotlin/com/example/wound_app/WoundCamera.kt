@@ -223,7 +223,7 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
                 map.getOutputSizes(SurfaceTexture::class.java), aspect, 960,
             )
 
-            val entry = textures.createSurfaceTexture()
+            val entry = main.createTexture(textures)
             texture = entry
             entry.surfaceTexture().setDefaultBufferSize(view.width, view.height)
             val surface = Surface(entry.surfaceTexture())
