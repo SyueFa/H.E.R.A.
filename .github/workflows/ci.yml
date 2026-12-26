@@ -40,11 +40,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - name: 安裝 Flutter
         run: |
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - run: flutter build apk --debug
+      - name: 編譯 APK
+        # 套件庫偶爾會限流（HTTP 429），失敗時隔一段時間重試。
+        run: |
+          for delay in 45 90; do
+            flutter build apk --debug && exit 0
+            sleep "$delay"
+          done
+          flutter build apk --debug
 
   ios:
     name: 編譯 iOS
