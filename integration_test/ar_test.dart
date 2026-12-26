@@ -44,19 +44,7 @@ void main() {
       }
       expect(scanner.failure.value, isNull);
 
-      // 可能要換過幾個相機設定才能拍照。
-      DepthPhoto? taken;
-      for (var i = 0; i < 6 && taken == null; i++) {
-        try {
-          taken = await scanner.snap();
-        } on CaptureException catch (e) {
-          debugPrint('第 ${i + 1} 次拍照：${e.message}');
-          await tester.pump(const Duration(milliseconds: 500));
-        }
-      }
-      expect(scanner.failure.value, isNull);
-      expect(taken, isNotNull, reason: '一直拍不到照片');
-      final photo = taken!;
+      final photo = await snap(tester, scanner);
       final image = img.decodeJpg(photo.photo)!;
       expect((image.width, image.height), (photo.width, photo.height));
       expect(colors(image), greaterThan(20), reason: '照片不能是單一顏色');
@@ -82,12 +70,25 @@ void main() {
         for (var i = 0; i < 24; i++) {
           await tester.pump(const Duration(milliseconds: 500));
         }
-        expect(scanner.failure.value, isNull);
-        await scanner.snap();
+        await snap(tester, scanner);
       }
       await scanner.close();
     }
   });
+}
+
+/// 換相機設定或重新連線時還不能拍照，等一下再試。
+Future<DepthPhoto> snap(WidgetTester tester, DepthScanner scanner) async {
+  for (var i = 1; i <= 6; i++) {
+    expect(scanner.failure.value, isNull);
+    try {
+      return await scanner.snap();
+    } on CaptureException catch (e) {
+      debugPrint('第 $i 次拍照：${e.message}');
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+  }
+  fail('一直拍不到照片');
 }
 
 /// 粗略的顏色數量，用來分辨有沒有畫面。
