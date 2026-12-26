@@ -31,6 +31,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.min
@@ -139,6 +140,9 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         scan = null
     }
 
+    /** 一次連線結束的原因。 */
+    private enum class End { STOPPED, WRONG_SIZE, STALLED }
+
     /** 一次掃描。ARCore 與 OpenGL 都只在 [thread] 上使用。 */
     private inner class Scan(private val depth: Boolean) {
         private val entry = main.createTexture(textures)
@@ -162,14 +166,28 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         fun snap(): Map<String, Any> {
             val future = CompletableFuture<Map<String, Any>>()
             request.set(future)
-            return future.get(5, TimeUnit.SECONDS)
+            try {
+                return future.get(5, TimeUnit.SECONDS)
+            } catch (e: TimeoutException) {
+                request.compareAndSet(future, null)
+                throw ScanError("notReady", "相機還沒準備好，請稍等再試")
+            }
         }
 
         private fun run() {
             try {
                 entry.surfaceTexture().setDefaultBufferSize(WIDTH, HEIGHT)
                 // 照片對不上鏡頭資料時換下一個相機設定，整個重建才能確定相機正常恢復。
-                while (!scan()) camera++
+                while (true) {
+                    when (scan()) {
+                        End.STOPPED -> break
+                        End.WRONG_SIZE -> camera++
+                        End.STALLED -> {
+                            Log.w("wound-depth", "相機畫面停住，重新連線")
+                            sendState(false, 0, null)
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 if (!ready.completeExceptionally(e)) {
                     request.getAndSet(null)?.completeExceptionally(e)
@@ -180,8 +198,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             }
         }
 
-        /** 用目前的相機設定掃描到停止為止。回傳 false 表示這個設定不能用。 */
-        private fun scan(): Boolean {
+        /** 用目前的相機設定掃描，直到停止或需要重建。 */
+        private fun scan(): End {
             var preview: ArPreview? = null
             var session: Session? = null
             try {
@@ -247,7 +265,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             return image.width == w && image.height == h
         }
 
-        private fun loop(s: Session, view: ArPreview): Boolean {
+        private fun loop(s: Session, view: ArPreview): End {
             var count = 0
             var verified = false
             var lastFrame = 0L
@@ -257,13 +275,16 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                 if (frame.timestamp != lastFrame) {
                     lastFrame = frame.timestamp
                     lastChange = System.nanoTime()
-                } else if (System.nanoTime() - lastChange > STALL_NANOS) {
-                    throw ScanError("depth", "相機畫面停住了，請重新掃描")
+                } else {
+                    // 相機偶爾會停止送出畫面，重建後會恢復。重建後仍完全沒有畫面才放棄。
+                    val waited = System.nanoTime() - lastChange
+                    if (lastFrame != 0L && waited > STALL_NANOS) return End.STALLED
+                    if (waited > START_NANOS) throw ScanError("depth", "相機沒有畫面，請重新掃描")
                 }
                 if (frame.timestamp == 0L) continue
                 view.draw(frame)
                 if (!verified) {
-                    verified = verify(s, frame)?.also { if (!it) return false } ?: false
+                    verified = verify(s, frame)?.also { if (!it) return End.WRONG_SIZE } ?: false
                     continue
                 }
                 request.getAndSet(null)?.let { future ->
@@ -277,7 +298,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                 }
                 if (count++ % 10 == 0) report(frame)
             }
-            return true
+            return End.STOPPED
         }
 
         private fun report(frame: Frame) {
@@ -286,10 +307,15 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             val near = (points.indices step 3).filter {
                 abs(points[it] - w / 2f) < h * 0.15f && abs(points[it + 1] - h / 2f) < h * 0.15f
             }.map { points[it + 2] }.sorted()
+            sendState(
+                frame.camera.trackingState == TrackingState.TRACKING,
+                near.size, near.getOrNull(near.size / 2)?.let { it / 10.0 },
+            )
+        }
+
+        private fun sendState(tracking: Boolean, points: Int, distanceCm: Double?) {
             val state = mapOf(
-                "tracking" to (frame.camera.trackingState == TrackingState.TRACKING),
-                "points" to near.size,
-                "distanceCm" to near.getOrNull(near.size / 2)?.let { it / 10.0 },
+                "tracking" to tracking, "points" to points, "distanceCm" to distanceCm,
             )
             main.post { channel.invokeMethod("state", state) }
         }
@@ -395,8 +421,9 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         const val HEIGHT = 1280
         const val CROP = 640
 
-        /** 相機畫面超過 8 秒沒有更新就視為中斷。 */
-        const val STALL_NANOS = 8_000_000_000L
+        /** 畫面停住多久就重新連線，以及開啟後最多等多久。 */
+        const val STALL_NANOS = 3_000_000_000L
+        const val START_NANOS = 10_000_000_000L
 
         /** ARCore 文件建議捨棄信心低於一半的深度。 */
         const val MIN_CONFIDENCE = 128
