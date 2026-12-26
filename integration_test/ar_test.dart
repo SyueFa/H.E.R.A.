@@ -76,6 +76,15 @@ void main() {
       debugPrint('AR 照片 ${photo.width}×${photo.height}，'
           '預覽顏色數 ${colors(screen)}');
       expect(colors(screen), greaterThan(20), reason: '預覽不能是空白');
+
+      // 掃描通常要花十幾秒，持續一段時間後仍要能拍照。
+      if (round == 0) {
+        for (var i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+        expect(scanner.failure.value, isNull);
+        await scanner.snap();
+      }
       await scanner.close();
     }
   });

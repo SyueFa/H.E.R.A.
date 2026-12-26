@@ -339,11 +339,12 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                     val values = depth.planes[0]
                     val z = values.buffer.order(ByteOrder.LITTLE_ENDIAN)
                     val trust = confidence.planes[0]
+                    val trustData = trust.buffer
                     val texture = ArrayList<Float>()
                     val depths = ArrayList<Float>()
                     for (y in 0 until h) for (x in 0 until w) {
                         val mm = z.getShort(y * values.rowStride + x * 2).toInt() and 0xFFFF
-                        val c = trust.buffer.get(y * trust.rowStride + x * trust.pixelStride)
+                        val c = trustData.get(y * trust.rowStride + x * trust.pixelStride)
                             .toInt() and 0xFF
                         if (mm == 0 || c < MIN_CONFIDENCE) continue
                         texture += (x + 0.5f) / w
@@ -369,15 +370,17 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
 
         private fun jpeg(image: Image, left: Int, top: Int, side: Int): ByteArray {
             val (yPlane, uPlane, vPlane) = image.planes
+            // ARCore 每次取 buffer 都會建立新物件，先取出來再逐像素讀。
+            val (yData, uData, vData) = listOf(yPlane.buffer, uPlane.buffer, vPlane.buffer)
             val nv21 = ByteArray(side * side * 3 / 2)
             var out = 0
             for (row in top until top + side) for (col in left until left + side) {
-                nv21[out++] = yPlane.buffer.get(row * yPlane.rowStride + col * yPlane.pixelStride)
+                nv21[out++] = yData.get(row * yPlane.rowStride + col * yPlane.pixelStride)
             }
             for (row in top / 2 until (top + side) / 2) {
                 for (col in left / 2 until (left + side) / 2) {
-                    nv21[out++] = vPlane.buffer.get(row * vPlane.rowStride + col * vPlane.pixelStride)
-                    nv21[out++] = uPlane.buffer.get(row * uPlane.rowStride + col * uPlane.pixelStride)
+                    nv21[out++] = vData.get(row * vPlane.rowStride + col * vPlane.pixelStride)
+                    nv21[out++] = uData.get(row * uPlane.rowStride + col * uPlane.pixelStride)
                 }
             }
             return ByteArrayOutputStream().also {
