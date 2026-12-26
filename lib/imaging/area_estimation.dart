@@ -1,7 +1,7 @@
 import 'dart:math';
 
 /// 面積的計算方式。只有同一種方式的紀錄可以互相比較。
-enum AreaMethod { pixels, distance }
+enum AreaMethod { pixels, distance, depth }
 
 /// 相機的幾何資料，由手機回報。
 class CameraGeometry {

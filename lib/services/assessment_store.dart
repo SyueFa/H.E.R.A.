@@ -169,6 +169,7 @@ class AssessmentStore {
     return rows.map(_toAssessment).toList();
   }
 
+  /// 新增紀錄，或更新同一筆（例如補上 AR 量測）。
   Future<void> saveAssessment(Assessment a) async {
     final db = await _database;
     final m = a.measurement;
@@ -188,13 +189,7 @@ class AssessmentStore {
       'photo_path': _toStored(a.photoPath),
       'mask_path': a.maskPath == null ? null : _toStored(a.maskPath!),
       'depth_cm2': a.depthCm2,
-    });
-  }
-
-  Future<void> saveDepthArea(String assessmentId, double cm2) async {
-    final db = await _database;
-    await db.update('assessments', {'depth_cm2': cm2},
-        where: 'id = ?', whereArgs: [assessmentId]);
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<List<Reminder>> getReminders() async {
@@ -345,6 +340,7 @@ class AssessmentStore {
           for (final c in TissueClass.values)
             c: (tissue[c.name] as num? ?? 0).toDouble(),
         },
+        depthCm2: (r['depth_cm2'] as num?)?.toDouble(),
       ),
       symptoms: {
         for (final s in strings('symptoms')) WarningSymptom.values.byName(s),
@@ -356,7 +352,6 @@ class AssessmentStore {
       maskPath: r['mask_path'] == null
           ? null
           : _toAbsolute(r['mask_path'] as String),
-      depthCm2: (r['depth_cm2'] as num?)?.toDouble(),
     );
   }
 }

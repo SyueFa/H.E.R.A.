@@ -79,6 +79,7 @@ enum Caveat {
   noFlatField('還沒做補光校正，畫面邊緣的顏色可能偏暗'),
   forcedBaseline('基準膚色由使用者自行確認，沒有通過自動檢查'),
   noRealArea('沒有距離資料，面積只能跟同樣距離拍的照片比較'),
+  experimentalDepth('AR 深度量測的準確度還沒驗證，面積僅供參考'),
   uncalibratedDistance('這支手機的距離沒有校正過，面積可能有誤差'),
   surroundingSkinChanged('傷口周圍的膚色跟基準照差很多，請留意是否紅腫');
 
@@ -92,11 +93,44 @@ class Measurement {
   final AreaEstimate area;
   final Map<TissueClass, double> tissue;
 
+  /// 另外用 ARCore 深度量到的面積。沒有量時是 null。
+  final double? depthCm2;
+
   const Measurement({
     required this.capturedAt,
     required this.area,
     required this.tissue,
+    this.depthCm2,
   });
+
+  Measurement withDepth(double cm2) => Measurement(
+      capturedAt: capturedAt, area: area, tissue: tissue, depthCm2: cm2);
+
+  /// 用 [method] 量到的面積，只能跟同一種方法的數值比較。
+  double? areaBy(AreaMethod method) {
+    final value = switch (method) {
+      AreaMethod.depth => depthCm2,
+      _ when area.method != method => null,
+      AreaMethod.distance => area.cm2,
+      AreaMethod.pixels => area.pixels.toDouble(),
+    };
+    return value != null && value > 0 ? value : null;
+  }
+
+  /// 由準到不準。深度會修正弧度與傾斜，其次是單一距離，最後才是像素數。
+  static const _preferred = [
+    AreaMethod.depth, AreaMethod.distance, AreaMethod.pixels,
+  ];
+
+  /// 跟 [past]（由舊到新）比較時要用的方法：優先選上一次也有的，
+  /// 其次是以前有過的，都沒有就用這次最準的。
+  AreaMethod trendMethod(List<Measurement> past) {
+    final mine = _preferred.where((m) => areaBy(m) != null).toList();
+    return mine.where((m) => past.lastOrNull?.areaBy(m) != null).firstOrNull ??
+        mine.where((m) => past.any((p) => p.areaBy(m) != null)).firstOrNull ??
+        mine.firstOrNull ??
+        area.method;
+  }
 
   double ratio(TissueClass c) => tissue[c] ?? 0;
 }
@@ -113,9 +147,6 @@ class Assessment {
   final String photoPath;
   final String? maskPath;
 
-  /// ARCore 量到的面積。實驗值，不參與燈號判定。
-  final double? depthCm2;
-
   const Assessment({
     required this.id,
     required this.caseId,
@@ -126,6 +157,25 @@ class Assessment {
     required this.reasons,
     required this.photoPath,
     this.maskPath,
-    this.depthCm2,
   });
+
+  double? get depthCm2 => measurement.depthCm2;
+
+  Assessment copyWith({
+    Measurement? measurement,
+    Set<Caveat>? caveats,
+    HealingStatus? status,
+    List<String>? reasons,
+  }) =>
+      Assessment(
+        id: id,
+        caseId: caseId,
+        measurement: measurement ?? this.measurement,
+        symptoms: symptoms,
+        caveats: caveats ?? this.caveats,
+        status: status ?? this.status,
+        reasons: reasons ?? this.reasons,
+        photoPath: photoPath,
+        maskPath: maskPath,
+      );
 }

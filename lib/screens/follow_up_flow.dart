@@ -126,7 +126,9 @@ class FollowUpFlow {
         context,
         ResultScreen(
           assessment: assessment,
-          onScan: canScan ? (context) => _scan(context, assessment) : null,
+          onScan: canScan
+              ? (context, latest) => _scan(context, wound!, latest, history)
+              : null,
         ),
       );
     } on RetakeException catch (e) {
@@ -136,8 +138,9 @@ class FollowUpFlow {
     }
   }
 
-  /// 另外用 AR 拍一張有深度的照片量實際面積，回傳平方公分。
-  Future<double?> _scan(BuildContext context, Assessment assessment) async {
+  /// 另外用 AR 拍一張有深度的照片量實際面積，並重新判定燈號。
+  Future<Assessment?> _scan(BuildContext context, WoundCase wound,
+      Assessment assessment, List<Assessment> history) async {
     final shot = await _push<DepthPhoto>(context, const DepthScanScreen());
     if (shot == null || !context.mounted) return null;
     SamImage? image;
@@ -165,7 +168,25 @@ class FollowUpFlow {
       if (edited == null) return null;
       final area =
           await compute((a) => measureDepthArea(a.$1, a.$2), (shot, edited.mask));
-      await store.saveDepthArea(assessment.id, area.cm2);
+      final measurement = assessment.measurement.withDepth(area.cm2);
+      final verdict = HealingAssessor().assess(
+        current: measurement,
+        history: [for (final a in history) a.measurement],
+        injuredOn: wound.injuredOn!,
+        symptoms: assessment.symptoms,
+        surroundingSkinChanged:
+            assessment.caveats.contains(Caveat.surroundingSkinChanged),
+      );
+      final updated = assessment.copyWith(
+        measurement: measurement,
+        caveats: {
+          ...assessment.caveats.where((c) => c != Caveat.noRealArea),
+          Caveat.experimentalDepth,
+        },
+        status: verdict.status,
+        reasons: verdict.reasons,
+      );
+      await store.saveAssessment(updated);
       // 留下品質數據，之後用來評估準確度。
       await PhotoStorageService().save(
         '${assessment.id}_depth.json',
@@ -176,7 +197,7 @@ class FollowUpFlow {
           'points': area.points,
         })),
       );
-      return area.cm2;
+      return updated;
     } on RetakeException catch (e) {
       if (context.mounted) _notify(context, e.reason.message);
     } catch (e) {

@@ -96,4 +96,33 @@ void main() {
         judge([at(2, 1300), at(1, 1000), at(3, 1600)]).status,
         HealingStatus.deteriorating);
   });
+
+  group('AR 量測', () {
+    test('兩次都有 AR 量測時用它比較', () {
+      final v = judge([
+        at(1, 5, cm: true).withDepth(6),
+        at(3, 5, cm: true, pink: 0.6).withDepth(4),
+      ]);
+      expect(v.status, HealingStatus.good);
+      expect(v.reasons.first, '面積縮小 33%');
+    });
+
+    test('只有這次有 AR 量測時，仍跟上次用同一種方法比較', () {
+      final v = judge([
+        at(1, 5, cm: true),
+        at(3, 5, cm: true, pink: 0.6).withDepth(2),
+      ]);
+      expect(v.status, HealingStatus.stagnant);
+      expect(v.reasons.single, '面積跟上次差不多');
+    });
+
+    test('改用 AR 後，不會漏掉原本方法已經看到的連續變大', () {
+      final v = judge([
+        at(1, 4, cm: true),
+        at(3, 5, cm: true).withDepth(5),
+        at(5, 6, cm: true).withDepth(5),
+      ]);
+      expect(v.reasons, ['面積連續兩次變大']);
+    });
+  });
 }
