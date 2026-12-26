@@ -176,7 +176,7 @@ class _TrendChartScreenState extends State<TrendChartScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('${r.areaCm2.toStringAsFixed(2)} cm²',
+                                  Text('${r.areaCm2.toStringAsFixed(2)} cm²${r.isDemo ? '・示範' : ''}',
                                       style: AppTheme.mono(fontSize: 14, fontWeight: FontWeight.w700)),
                                   Text(
                                     r.capturedAt.toLocal().toString().split('.').first,

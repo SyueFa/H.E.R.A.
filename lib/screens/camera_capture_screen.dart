@@ -130,12 +130,16 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
 
   /// 拍照／模擬拍照共用的後續流程：分析 → 決策 → 存檔 → 顯示結果彈窗。
   Future<void> _runAnalysisPipeline({required String imagePath}) async {
-    final previous = await widget.storage.getLatestRecord(widget.profile.id);
+    final history = await widget.storage.getRecords(widget.profile.id);
+    final previousDemo = history.where((r) => r.isDemo).lastOrNull;
 
-    final (double areaCm2, TissueComposition tissue) = await _analyzeImage(
+    final (double areaCm2, TissueComposition tissue, bool isDemo) = await _analyzeImage(
       imagePath.startsWith('mock_') ? null : File(imagePath),
-      previousAreaCm2: previous?.areaCm2,
+      previousAreaCm2: previousDemo?.areaCm2,
     );
+
+    // 真實結果只跟真實結果比，示範資料的亂數不能混進面積趨勢。
+    final previous = history.where((r) => r.isDemo == isDemo).lastOrNull;
 
     final changePct = _area.areaChangePct(
       previousAreaCm2: previous?.areaCm2,
@@ -162,6 +166,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
       tissue: tissue,
       status: result.status,
       infectionSafetyNetTriggered: result.infectionSafetyNetTriggered,
+      isDemo: isDemo,
     );
     await widget.storage.saveRecord(record);
 
@@ -170,7 +175,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
         result,
         areaCm2: areaCm2,
         tissue: tissue,
-        usedRealModel: _modelLoaded,
+        isDemo: isDemo,
       );
     }
   }
@@ -178,7 +183,9 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
   /// 真正的模型接上後，這裡會走 YOLO 分割 + HSV 分析；
   /// 模型還沒到手（或載入/推論失敗）時，退回一組隨機但合理的
   /// 示範資料，讓後面的決策樹、彈窗、資料庫、趨勢圖都能真實跑一遍。
-  Future<(double, TissueComposition)> _analyzeImage(
+  /// 第三個回傳值表示這次是不是示範資料。要以實際走到的分支為準，
+  /// 不能用「模型有沒有載入」代替：載入成功但推論失敗時一樣會退回示範資料。
+  Future<(double, TissueComposition, bool isDemo)> _analyzeImage(
     File? imageFile, {
     double? previousAreaCm2,
   }) async {
@@ -198,7 +205,8 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
         // 一樣退回示範資料，不讓使用者卡住。
       }
     }
-    return _mockAnalysis(previousAreaCm2: previousAreaCm2);
+    final (areaCm2, tissue) = _mockAnalysis(previousAreaCm2: previousAreaCm2);
+    return (areaCm2, tissue, true);
   }
 
   /// 示範資料：面積在前次基礎上做小幅隨機變動，組織比例隨機生成但
@@ -228,7 +236,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
     DecisionResult result, {
     required double areaCm2,
     required TissueComposition tissue,
-    required bool usedRealModel,
+    required bool isDemo,
   }) {
     final style = StatusStyle.of(result.status);
     showDialog(
@@ -291,7 +299,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
               ),
             ),
 
-            if (!usedRealModel) ...[
+            if (isDemo) ...[
               const SizedBox(height: 10),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -300,7 +308,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
                   borderRadius: BorderRadius.circular(100),
                 ),
                 child: Text(
-                  '⚠️ 示範資料（模型尚未接上）',
+                  '⚠️ 示範資料，不是照片的分析結果',
                   style: AppTheme.mono(fontSize: 10, color: AppTheme.inkSoft),
                 ),
               ),
