@@ -147,16 +147,9 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         private val thread = Thread(::run, "wound-depth")
         @Volatile private var running = true
         val textureId get() = entry.id()
-        @Volatile private var loops = 0
 
         fun start() {
             thread.start()
-            Thread {
-                while (thread.isAlive) {
-                    Thread.sleep(2000)
-                    Log.i("wound-depth", "診斷 $loops " + thread.stackTrace.take(6).joinToString(" < "))
-                }
-            }.apply { isDaemon = true }.start()
             ready.get(15, TimeUnit.SECONDS)
         }
 
@@ -259,7 +252,6 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             var verified = false
             while (running) {
                 val frame = s.update()
-                loops++
                 if (frame.timestamp == 0L) continue
                 view.draw(frame)
                 if (!verified) {
