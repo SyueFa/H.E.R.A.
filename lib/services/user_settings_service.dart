@@ -7,8 +7,16 @@ class UserSettingsService {
   static const _keyDisplayName = 'user_display_name';
   static const _keyNotificationsEnabled = 'notifications_enabled';
   static const _keyAdvancedCamera = 'advanced_camera';
+  static const _keyCheckedPhone = 'camera_checked_phone';
 
-  /// 進階相機還沒有在足夠多的手機上測過，預設關閉。
+  /// 已經做過相機檢查的手機型號。換手機後會不同，要重新檢查。
+  Future<String?> getCheckedPhone() async =>
+      (await SharedPreferences.getInstance()).getString(_keyCheckedPhone);
+
+  Future<void> setCheckedPhone(String phone) async =>
+      (await SharedPreferences.getInstance()).setString(_keyCheckedPhone, phone);
+
+  /// 做相機檢查時依手機能力決定，檢查前是關閉。
   Future<bool> getAdvancedCamera() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_keyAdvancedCamera) ?? false;

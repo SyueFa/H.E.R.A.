@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import '../imaging/area_estimation.dart';
+import '../models/camera_settings.dart';
 import 'android_capture_service.dart';
 
 /// 一次連拍的照片路徑，都在暫存目錄。
@@ -22,6 +23,10 @@ class CaptureShots {
   /// 換算實際面積用的鏡頭資料。手機沒有提供時是 null。
   final CameraGeometry? geometry;
 
+  /// 這次使用的曝光與白平衡，以及是不是沿用建檔時的設定。
+  final CameraSettings? settings;
+  final bool reusedSettings;
+
   const CaptureShots({
     required this.torch,
     required this.ambientBefore,
@@ -29,6 +34,8 @@ class CaptureShots {
     this.raw = false,
     this.colorId = jpegColor,
     this.geometry,
+    this.settings,
+    this.reusedSettings = false,
   });
 
   List<String> get all => [...ambientBefore, ...torch, ...ambientAfter];
@@ -58,7 +65,9 @@ abstract interface class CaptureService {
   ValueListenable<double?> get distanceCm;
 
   /// [resetColor] 重新取得這支手機的 RAW 顏色係數，只在補光校正時使用。
-  Future<CaptureShots> capture({bool resetColor = false});
+  /// [settings] 是建檔時的曝光與白平衡，手機支援時會沿用。
+  Future<CaptureShots> capture(
+      {bool resetColor = false, CameraSettings? settings});
   Future<void> close();
 }
 
@@ -120,7 +129,8 @@ class PluginCaptureService implements CaptureService {
   }
 
   @override
-  Future<CaptureShots> capture({bool resetColor = false}) async {
+  Future<CaptureShots> capture(
+      {bool resetColor = false, CameraSettings? settings}) async {
     final camera = _controller;
     if (camera == null) throw StateError('相機還沒開啟');
     Future<String> shoot() async => (await camera.takePicture()).path;

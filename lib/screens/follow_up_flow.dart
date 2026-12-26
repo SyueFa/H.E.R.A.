@@ -17,6 +17,7 @@ import '../services/user_settings_service.dart';
 import '../services/wound_detector.dart';
 import '../services/wound_pipeline.dart';
 import 'box_select_screen.dart';
+import 'camera_setup_screen.dart';
 import 'capture_screen.dart';
 import 'case_form_screen.dart';
 import 'depth_scan_screen.dart';
@@ -49,7 +50,13 @@ class FollowUpFlow {
       current = await _push<WoundCase>(
           context, CaseFormScreen(store: store, existing: existing));
     }
-    if (current == null || current.baselineSkin != null) return current;
+    if (current == null) return null;
+    if (await CameraSetupScreen.isNeeded()) {
+      if (!context.mounted) return null;
+      final done = await _push<bool>(context, CameraSetupScreen(store: store));
+      if (done != true) return null;
+    }
+    if (current.baselineSkin != null) return current;
     final flatField = await store.getFlatField();
     if (!context.mounted) return null;
     return _captureBaseline(context, current, flatField);
@@ -75,6 +82,7 @@ class FollowUpFlow {
               base.copyWith(
             baselineSkin: skin,
             baselineColorId: capture.colorId,
+            baselineCamera: capture.settings,
             baselineForced: force,
           );
           await store.saveCase(updated);
@@ -97,6 +105,7 @@ class FollowUpFlow {
         title: '拍攝：${wound.label}',
         hint: _hint,
         flatField: flatField,
+        settings: wound.baselineCamera,
         onCaptured: (capture, {required force}) async => capture,
       ),
     );
@@ -283,6 +292,8 @@ class FollowUpFlow {
         ],
       })),
     );
+    await photos.save('${id}_capture.json',
+        utf8.encode(jsonEncode(capture.record)));
     final assessment = Assessment(
       id: id,
       caseId: wound.id,

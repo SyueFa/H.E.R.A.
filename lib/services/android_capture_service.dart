@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import '../imaging/area_estimation.dart';
+import '../models/camera_settings.dart';
 import 'capture_service.dart';
 
 /// 手機相機支援的功能，讓使用者與開發者知道量測能做到什麼程度。
@@ -21,6 +22,13 @@ class CameraCapabilities {
   /// 功能名稱與是否支援。
   Map<String, bool> get features =>
       _labels.map((key, label) => MapEntry(label, _values[key] == true));
+
+  String get phone => _values['phone'] as String? ?? 'android';
+
+  /// 能拍 RAW 並固定曝光，才建議使用進階相機。
+  bool get supportsFullMode =>
+      ['torch', 'exposureLock', 'whiteBalanceLock', 'manualSensor', 'raw']
+          .every((key) => _values[key] == true);
 
   String get distance => switch (_values['distance']) {
         'calibrated' => '已校正',
@@ -77,9 +85,11 @@ class AndroidCaptureService implements CaptureService {
   }
 
   @override
-  Future<CaptureShots> capture({bool resetColor = false}) async =>
+  Future<CaptureShots> capture(
+          {bool resetColor = false, CameraSettings? settings}) async =>
       parseShots((await _guard(() => channel.invokeMapMethod<String, Object?>(
-          'capture', {'resetColor': resetColor})))!);
+          'capture',
+          {'resetColor': resetColor, 'settings': settings?.values})))!);
 
   @override
   Future<void> close() async {
@@ -98,6 +108,8 @@ class AndroidCaptureService implements CaptureService {
       ambientAfter: paths('ambientAfter'),
       raw: r['raw'] == true,
       colorId: r['colorId'] as String? ?? CaptureShots.jpegColor,
+      settings: CameraSettings.from(r['settings']),
+      reusedSettings: r['reusedSettings'] == true,
       geometry: distance == null || focal == null || sensor == null
           ? null
           : CameraGeometry(

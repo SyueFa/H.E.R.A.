@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../imaging/torch_capture.dart';
 import '../models/app_theme.dart';
+import '../models/camera_settings.dart';
 import '../services/capture_service.dart';
 import '../services/photo_storage_service.dart';
 import '../services/user_settings_service.dart';
@@ -21,6 +22,9 @@ class CaptureScreen<T> extends StatefulWidget {
   /// 補光校正時重新取得 RAW 顏色係數。
   final bool resetColor;
 
+  /// 建檔時的曝光與白平衡，手機支援時沿用。
+  final CameraSettings? settings;
+
   /// 使用者可以自行略過的原因，連續失敗兩次後才會出現略過按鈕。
   final Set<RetakeReason> skippable;
 
@@ -32,6 +36,7 @@ class CaptureScreen<T> extends StatefulWidget {
     this.showCenterFrame = false,
     this.flatField,
     this.resetColor = false,
+    this.settings,
     this.skippable = const {},
   });
 
@@ -76,9 +81,7 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
   void _open() => _queue(() async {
         if (!mounted) return;
         try {
-          final camera = _camera ??= CaptureService(
-              advanced: await UserSettingsService().getAdvancedCamera());
-          await camera.open();
+          await _openCamera();
           if (mounted) {
             setState(() {
               _ready = true;
@@ -93,6 +96,21 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
           }
         }
       });
+
+  Future<void> _openCamera() async {
+    final settings = UserSettingsService();
+    final advanced = await settings.getAdvancedCamera();
+    try {
+      await (_camera ??= CaptureService(advanced: advanced)).open();
+    } on CaptureException catch (e) {
+      if (!advanced || e.permissionDenied) rethrow;
+      // 有些手機的進階相機開不起來，改用一般相機，不要讓使用者卡住。
+      await _camera?.close();
+      await (_camera = CaptureService(advanced: false)).open();
+      await settings.setAdvancedCamera(false);
+      _show('這支手機無法使用進階相機，已改用一般相機');
+    }
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -112,7 +130,8 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
     });
     CaptureShots? shots;
     try {
-      shots = await _camera!.capture(resetColor: widget.resetColor);
+      shots = await _camera!.capture(
+          resetColor: widget.resetColor, settings: widget.settings);
       final capture = await _pipeline.process(shots, widget.flatField);
       await _finish(capture, force: false);
     } on RetakeException catch (e) {

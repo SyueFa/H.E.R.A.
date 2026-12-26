@@ -2,6 +2,7 @@ import '../body/body_location.dart';
 import '../imaging/area_estimation.dart';
 import '../imaging/color_math.dart';
 import '../imaging/tissue_analysis.dart';
+import 'camera_settings.dart';
 import 'questionnaire.dart';
 import 'healing_status.dart';
 
@@ -24,6 +25,9 @@ class WoundCase {
   /// 使用者略過顏色檢查，自行確認是皮膚。
   final bool baselineForced;
 
+  /// 拍基準照時的曝光與白平衡，追蹤時沿用。
+  final CameraSettings? baselineCamera;
+
   /// 在人體模型上的位置。沒有標記時是 null。
   final BodyLocation? location;
 
@@ -36,6 +40,7 @@ class WoundCase {
     this.baselineSkin,
     this.baselineColorId = 'jpeg',
     this.baselineForced = false,
+    this.baselineCamera,
     this.location,
   });
 
@@ -49,6 +54,7 @@ class WoundCase {
     Rgb? baselineSkin,
     String? baselineColorId,
     bool? baselineForced,
+    CameraSettings? baselineCamera,
     BodyLocation? location,
   }) =>
       WoundCase(
@@ -60,6 +66,9 @@ class WoundCase {
         baselineSkin: baselineSkin ?? this.baselineSkin,
         baselineColorId: baselineColorId ?? this.baselineColorId,
         baselineForced: baselineForced ?? this.baselineForced,
+        // 重拍基準照時一起換掉，手機沒有回報就清空。
+        baselineCamera:
+            baselineSkin == null ? this.baselineCamera : baselineCamera,
         location: location ?? this.location,
       );
 }
