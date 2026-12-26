@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Wound App</string>
+	<string>H.E.R.A.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -26,6 +26,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用 QR Code 分享報告時，讓同一個 Wi-Fi 的裝置直接從這支手機下載。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>需要使用相機拍攝傷口照片，以記錄並追蹤癒合情況。照片只會儲存在您的裝置上。</string>
 	<key>UIApplicationSceneManifest</key>

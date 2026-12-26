@@ -11,6 +11,7 @@ import 'body_screens.dart';
 import 'care_screen.dart';
 import 'follow_up_flow.dart';
 import 'history_screen.dart';
+import 'share_screen.dart';
 
 /// 首頁：傷口檔案列表。
 class HomeScreen extends StatefulWidget {
@@ -109,6 +110,21 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       say('匯出失敗：$e');
     }
+  }
+
+  Future<void> _shareByCode(WoundCase c) async {
+    final records = await widget.store.getAssessments(c.id);
+    if (!mounted) return;
+    if (records.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('還沒有紀錄可以分享')));
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+          builder: (_) => ShareScreen(wound: c, records: records)),
+    );
   }
 
   Future<void> _delete(WoundCase c) async {
@@ -224,6 +240,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Text(c.location == null ? '標記傷口位置' : '修改傷口位置')),
                 PopupMenuItem(
                     value: () => _share(c), child: const Text('匯出 PDF 報告')),
+                PopupMenuItem(
+                    value: () => _shareByCode(c),
+                    child: const Text('QR Code 分享')),
                 PopupMenuItem(
                     value: () => _delete(c), child: const Text('刪除檔案')),
               ],

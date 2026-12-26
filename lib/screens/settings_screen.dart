@@ -181,7 +181,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Text(
                         '這是一個概念驗證（proof of concept）應用，'
                         '判讀邏輯參考 PUSH Tool 概念自行設計，非官方醫療量表。'
-                        '判讀在手機上完成，本 App 不會把照片或紀錄上傳到雲端。',
+                        '判讀在手機上完成，本 App 不會把照片或紀錄上傳到雲端。'
+                        '只有你自己選擇分享時，資料才會離開手機。',
                         style: TextStyle(fontSize: 12, color: AppTheme.inkSoft, height: 1.6),
                       ),
                     ],
