@@ -5,6 +5,7 @@ import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hera/imaging/pixel_mask.dart';
 import 'package:hera/imaging/torch_capture.dart';
+import 'package:hera/models/camera_settings.dart';
 import 'package:hera/services/android_capture_service.dart';
 import 'package:hera/services/sam_segmenter.dart';
 import 'package:hera/services/wound_detector.dart';
@@ -35,6 +36,7 @@ void main() {
 
     for (final raw in [true, false]) {
       final camera = AndroidCaptureService(raw: raw);
+      CameraSettings? first;
       for (var round = 0; round < 2; round++) {
         await camera.open();
         await tester.pumpWidget(Directionality(
@@ -43,9 +45,22 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
 
         final watch = Stopwatch()..start();
-        final shots = await camera.capture(resetColor: round == 0);
+        final shots = await camera.capture(
+            resetColor: round == 0, settings: first);
         debugPrint('raw=${shots.raw} ${watch.elapsedMilliseconds} ms');
         expect(shots.raw, raw && capabilities.features['RAW 照片']!);
+
+        // 第二次沿用第一次的曝光，模擬建檔後的追蹤。
+        debugPrint('曝光 ${shots.settings?.iso} ${shots.settings?.exposureNs}，'
+            '沿用 ${shots.reusedSettings}');
+        if (round == 0) {
+          expect(shots.reusedSettings, false);
+          first = shots.settings;
+        } else if (shots.reusedSettings) {
+          expect(shots.settings!.iso, first!.iso);
+          expect(shots.settings!.exposureNs,
+              closeTo(first.exposureNs!, first.exposureNs! * 0.02));
+        }
         expect(shots.torch, hasLength(3));
         expect(shots.ambientBefore, hasLength(2));
         expect(shots.ambientAfter, hasLength(1));

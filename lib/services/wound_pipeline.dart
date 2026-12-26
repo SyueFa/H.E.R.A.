@@ -10,6 +10,7 @@ import '../imaging/skin_reference.dart';
 import '../imaging/tissue_analysis.dart';
 import '../imaging/torch_capture.dart';
 import '../imaging/wound_segmentation.dart';
+import '../models/camera_settings.dart';
 import 'capture_service.dart';
 
 /// 處理完的連拍，加上可以顯示的照片。
@@ -21,6 +22,8 @@ class ProcessedCapture {
   final CameraGeometry? geometry;
   final bool raw;
   final String colorId;
+  final CameraSettings? settings;
+  final bool reusedSettings;
 
   const ProcessedCapture(
     this.result,
@@ -28,7 +31,27 @@ class ProcessedCapture {
     this.geometry,
     this.raw = false,
     this.colorId = CaptureShots.jpegColor,
+    this.settings,
+    this.reusedSettings = false,
   });
+
+  /// 拍攝條件，跟紀錄一起保存，之後用來檢查準確度。
+  Map<String, Object?> get record => {
+        'raw': raw,
+        'color_id': colorId,
+        'torch_ratio': result.torchRatio,
+        'flat_field': result.flatFieldApplied,
+        'settings': settings?.values,
+        'reused_settings': reusedSettings,
+        if (geometry case final g?) ...{
+          'distance_cm': g.distanceCm,
+          'distance_calibrated': g.distanceCalibrated,
+          'focal_length_mm': g.focalLengthMm,
+          'sensor_long_side_mm': g.sensorLongSideMm,
+        },
+        'width': width,
+        'height': height,
+      };
 
   int get width => result.torchOnly.width;
   int get height => result.torchOnly.height;
@@ -71,6 +94,8 @@ class WoundPipeline {
         geometry: shots.geometry,
         raw: shots.raw,
         colorId: shots.colorId,
+        settings: shots.settings,
+        reusedSettings: shots.reusedSettings,
       );
     });
   }

@@ -68,6 +68,12 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
     private var pendingRaw = true
     private var usingRaw = false
 
+    /** 這次連拍要固定使用的曝光與白平衡。null 時鎖定自動測光的結果。 */
+    private var fixed: FixedSettings? = null
+
+    /** 換手機時設定可能一起搬過來，所以要記是哪一支手機。 */
+    private val phone = "${Build.MANUFACTURER}/${Build.MODEL}"
+
     @Volatile private var latest: TotalCaptureResult? = null
     @Volatile private var frames = 0L
 
@@ -80,7 +86,10 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
             "capabilities" -> background(result) { capabilities() }
             "open" -> openWithPermission(result, call.argument<Boolean>("raw") ?: true)
             "capture" -> background(result) {
-                capture(call.argument<Boolean>("resetColor") ?: false)
+                capture(
+                    call.argument<Boolean>("resetColor") ?: false,
+                    call.argument<Map<String, Any?>>("settings"),
+                )
             }
             "close" -> background(result) { close(); null }
             else -> result.notImplemented()
@@ -147,6 +156,7 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
         val c = manager.getCameraCharacteristics(backCamera())
         val modes = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
         return mapOf(
+            "phone" to phone,
             "raw" to (rawSize(c) != null),
             "manualSensor" to
                 modes.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR),
@@ -338,6 +348,12 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
     private fun CaptureRequest.Builder.configure(torch: Boolean, locked: Boolean) {
         val c = info!!
         set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+        // 關掉情境最佳化、特效，以及會拿到開燈前舊畫面的零延遲拍照。
+        set(CaptureRequest.CONTROL_SCENE_MODE, CameraMetadata.CONTROL_SCENE_MODE_DISABLED)
+        set(CaptureRequest.CONTROL_EFFECT_MODE, CameraMetadata.CONTROL_EFFECT_MODE_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            set(CaptureRequest.CONTROL_ENABLE_ZSL, false)
+        }
         set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
         set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
         val focusModes = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
@@ -361,6 +377,7 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
             set(CaptureRequest.TONEMAP_MODE, CameraMetadata.TONEMAP_MODE_PRESET_CURVE)
             set(CaptureRequest.TONEMAP_PRESET_CURVE, CameraMetadata.TONEMAP_PRESET_CURVE_SRGB)
         }
+        if (locked) fixed?.apply(this)
     }
 
     private fun previewRequest(torch: Boolean, locked: Boolean): CaptureRequest.Builder =
@@ -393,18 +410,19 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
 
     private class Shot(val image: Image, val result: TotalCaptureResult)
 
-    private fun capture(resetColor: Boolean): Map<String, Any?> {
+    private fun capture(resetColor: Boolean, settings: Map<String, Any?>?): Map<String, Any?> {
         val s = session ?: throw CameraError("camera", "相機還沒開啟")
         val c = info!!
         val shots = mutableListOf<Shot>()
         val files = mutableListOf<String>()
         try {
-            burst(s, shots)
+            val reused = burst(s, shots, FixedSettings.parse(settings, phone, c))
             // 拍完才處理，連拍的間隔越短越不容易晃動。
             val lit = shots[2].result
             val color = if (usingRaw) rawColor(lit, resetColor) else null
             for (shot in shots) files += save(shot, color)
-            return describe(c, lit, files, color)
+            return describe(c, lit, files, color) +
+                mapOf("settings" to FixedSettings.describe(lit, phone), "reusedSettings" to reused)
         } catch (e: Exception) {
             files.forEach { File(it).delete() }
             throw e
@@ -413,7 +431,12 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
         }
     }
 
-    private fun burst(s: CameraCaptureSession, shots: MutableList<Shot>) {
+    /** 回傳有沒有沿用 [wanted]。 */
+    private fun burst(
+        s: CameraCaptureSession,
+        shots: MutableList<Shot>,
+        wanted: FixedSettings?,
+    ): Boolean {
         try {
             // 先開燈測光、對焦再鎖定，後面每張都沿用同一組設定。
             showPreview(torch = true, locked = false)
@@ -426,6 +449,8 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
                 callbacks,
             )
             waitFrames(3, 1500) { focusLocked(it) }
+            // 距離差太多時沿用會過亮或過暗，改用這次測光的結果。
+            fixed = wanted?.takeIf { it.suits(latest) }
 
             showPreview(torch = false, locked = true)
             waitFrames(5, 1500)
@@ -436,7 +461,9 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
             showPreview(torch = false, locked = true)
             waitFrames(5, 1500)
             shots += still(torch = false)
+            return fixed != null
         } finally {
+            fixed = null
             runCatching {
                 s.capture(
                     previewRequest(torch = false, locked = false).apply {
@@ -590,8 +617,6 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
      */
     private fun rawColor(result: CaptureResult, reset: Boolean): RawColor {
         val store = activity.getSharedPreferences("raw_color", Context.MODE_PRIVATE)
-        // 換手機時設定可能一起搬過來，所以要記是哪一支手機。
-        val phone = "${Build.MANUFACTURER}/${Build.MODEL}"
         val saved = store.getString(phone, null)?.split(';')
         if (!reset && saved?.size == 3) {
             fun floats(text: String) = text.split(',').map { it.toFloat() }.toFloatArray()

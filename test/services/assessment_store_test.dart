@@ -6,6 +6,7 @@ import 'package:hera/body/body_location.dart';
 import 'package:hera/imaging/area_estimation.dart';
 import 'package:hera/imaging/tissue_analysis.dart';
 import 'package:hera/models/assessment.dart';
+import 'package:hera/models/camera_settings.dart';
 import 'package:hera/models/questionnaire.dart';
 import 'package:hera/models/healing_status.dart';
 import 'package:hera/services/assessment_store.dart';
@@ -37,6 +38,10 @@ void main() {
       type: WoundType.abrasion,
       baselineSkin: (r: 0.5, g: 0.3, b: 0.2),
       baselineForced: true,
+      baselineCamera: const CameraSettings({
+        'phone': 'a/b', 'iso': 100, 'exposureNs': 10000000,
+        'gains': [1.5, 1.0, 1.0, 2.0],
+      }),
       location: const BodyLocation(
           BodyPart.leftKnee, (x: 0.1, y: 0.52, z: 0.06), 0.9),
     );
@@ -61,6 +66,7 @@ void main() {
     final reopened = AssessmentStore();
     final rc = (await reopened.getCases()).single;
     expect(rc.isReady, true);
+    expect(rc.baselineCamera!.values, c.baselineCamera!.values);
     expect((rc.location!.label, rc.location!.point),
         ('左膝', (x: 0.1, y: 0.52, z: 0.06)));
     expect((rc.label, rc.type, rc.injuredOn, rc.baselineSkin, rc.baselineForced),
@@ -133,6 +139,17 @@ void main() {
     expect(await store.getCareLog('case1'), isEmpty);
     expect(photos.listSync().map((f) => p.basename(f.path)).toSet(),
         {'12.jpg', '12_mask.png', '12_prompt.json'});
+  });
+
+  test('重拍基準照時換掉舊的曝光設定，改名時保留', () {
+    final c = WoundCase(
+      id: 'c', label: 'a', createdAt: DateTime(2026),
+      baselineSkin: (r: 0.5, g: 0.3, b: 0.2),
+      baselineCamera: const CameraSettings({'iso': 100}),
+    );
+    expect(c.copyWith(label: 'b').baselineCamera!.iso, 100);
+    expect(c.copyWith(baselineSkin: (r: 0.4, g: 0.3, b: 0.2)).baselineCamera,
+        isNull);
   });
 
   test('補光分布圖可以重複儲存', () async {

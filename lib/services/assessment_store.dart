@@ -8,6 +8,7 @@ import '../body/body_location.dart';
 import '../imaging/area_estimation.dart';
 import '../imaging/tissue_analysis.dart';
 import '../models/assessment.dart';
+import '../models/camera_settings.dart';
 import '../models/questionnaire.dart';
 import '../models/healing_status.dart';
 
@@ -20,7 +21,7 @@ typedef Reminder = ({String caseId, String label, int minutes});
 /// 不會帶進新的紀錄表，但保留在資料庫裡不刪除。
 class AssessmentStore {
   static const fileName = 'wound_app.db';
-  static const version = 7;
+  static const version = 8;
 
   Future<Database>? _opening;
   late String _docsPath;
@@ -45,6 +46,7 @@ class AssessmentStore {
         await _addVersion5(db);
         await _addVersion6(db);
         await _addVersion7(db);
+        await _addVersion8(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 3) await _addVersion3(db);
@@ -52,6 +54,7 @@ class AssessmentStore {
         if (oldVersion < 5) await _addVersion5(db);
         if (oldVersion < 6) await _addVersion6(db);
         if (oldVersion < 7) await _addVersion7(db);
+        if (oldVersion < 8) await _addVersion8(db);
       },
     );
   }
@@ -120,6 +123,9 @@ class AssessmentStore {
   Future<void> _addVersion7(Database db) =>
       db.execute('ALTER TABLE wound_profiles ADD COLUMN location TEXT');
 
+  Future<void> _addVersion8(Database db) =>
+      db.execute('ALTER TABLE wound_profiles ADD COLUMN baseline_camera TEXT');
+
   Future<List<WoundCase>> getCases() async {
     final db = await _database;
     final rows = await db.query('wound_profiles', orderBy: 'created_at DESC');
@@ -141,6 +147,9 @@ class AssessmentStore {
             skin == null ? null : jsonEncode([skin.r, skin.g, skin.b]),
         'baseline_color_id': c.baselineColorId,
         'baseline_forced': c.baselineForced ? 1 : 0,
+        'baseline_camera': c.baselineCamera == null
+            ? null
+            : jsonEncode(c.baselineCamera!.values),
         'location':
             c.location == null ? null : jsonEncode(c.location!.toJson()),
       },
@@ -307,6 +316,9 @@ class AssessmentStore {
       baselineSkin: rgb == null ? null : (r: rgb[0], g: rgb[1], b: rgb[2]),
       baselineColorId: r['baseline_color_id'] as String,
       baselineForced: r['baseline_forced'] == 1,
+      baselineCamera: r['baseline_camera'] == null
+          ? null
+          : CameraSettings.from(jsonDecode(r['baseline_camera'] as String)),
       location: r['location'] == null
           ? null
           : BodyLocation.fromJson(jsonDecode(r['location'] as String)
