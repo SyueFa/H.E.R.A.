@@ -18,7 +18,8 @@ enum RetakeReason {
   notSkin('框內看起來不是皮膚，請重新對準'),
   noSkinAround('傷口周圍的皮膚太少，請拉遠一點或縮小框框'),
   woundGlare('傷口上反光太多，請稍微換個角度'),
-  noWound('找不到跟周圍皮膚不同的區域，請調整框框或手動塗抹');
+  noWound('找不到跟周圍皮膚不同的區域，請調整框框或手動塗抹'),
+  depthPoor('深度資料不夠穩定，請慢慢移動手機後再拍一次');
 
   final String message;
   const RetakeReason(this.message);

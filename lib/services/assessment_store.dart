@@ -15,7 +15,7 @@ import '../models/healing_status.dart';
 /// 不會帶進新的紀錄表，但保留在資料庫裡不刪除。
 class AssessmentStore {
   static const fileName = 'wound_app.db';
-  static const version = 4;
+  static const version = 5;
 
   Future<Database>? _opening;
   late String _docsPath;
@@ -37,10 +37,12 @@ class AssessmentStore {
         ''');
         await _addVersion3(db);
         await _addVersion4(db);
+        await _addVersion5(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 3) await _addVersion3(db);
         if (oldVersion < 4) await _addVersion4(db);
+        if (oldVersion < 5) await _addVersion5(db);
       },
     );
   }
@@ -85,6 +87,9 @@ class AssessmentStore {
   Future<void> _addVersion4(Database db) => db.execute(
       "ALTER TABLE wound_profiles ADD COLUMN "
       "baseline_color_id TEXT NOT NULL DEFAULT 'jpeg'");
+
+  Future<void> _addVersion5(Database db) =>
+      db.execute('ALTER TABLE assessments ADD COLUMN depth_cm2 REAL');
 
   Future<List<WoundCase>> getCases() async {
     final db = await _database;
@@ -142,7 +147,14 @@ class AssessmentStore {
       'reasons': jsonEncode(a.reasons),
       'photo_path': _toStored(a.photoPath),
       'mask_path': a.maskPath == null ? null : _toStored(a.maskPath!),
+      'depth_cm2': a.depthCm2,
     });
+  }
+
+  Future<void> saveDepthArea(String assessmentId, double cm2) async {
+    final db = await _database;
+    await db.update('assessments', {'depth_cm2': cm2},
+        where: 'id = ?', whereArgs: [assessmentId]);
   }
 
   /// 補光分布圖跟著手機走，不屬於任何一個傷口。
@@ -225,6 +237,7 @@ class AssessmentStore {
       maskPath: r['mask_path'] == null
           ? null
           : _toAbsolute(r['mask_path'] as String),
+      depthCm2: (r['depth_cm2'] as num?)?.toDouble(),
     );
   }
 }

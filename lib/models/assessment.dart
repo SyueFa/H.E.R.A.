@@ -96,6 +96,9 @@ class Assessment {
   final String photoPath;
   final String? maskPath;
 
+  /// ARCore 量到的面積。實驗值，不參與燈號判定。
+  final double? depthCm2;
+
   const Assessment({
     required this.id,
     required this.caseId,
@@ -106,5 +109,6 @@ class Assessment {
     required this.reasons,
     required this.photoPath,
     this.maskPath,
+    this.depthCm2,
   });
 }

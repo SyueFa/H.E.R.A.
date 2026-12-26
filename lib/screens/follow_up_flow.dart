@@ -1,21 +1,25 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../imaging/depth_area.dart';
 import '../imaging/imaging_params.dart';
 import '../imaging/pixel_mask.dart';
 import '../imaging/torch_capture.dart';
 import '../models/assessment.dart';
 import '../models/questionnaire.dart';
 import '../services/assessment_store.dart';
+import '../services/depth_scanner.dart';
 import '../services/healing_assessor.dart';
 import '../services/photo_storage_service.dart';
 import '../services/sam_segmenter.dart';
+import '../services/user_settings_service.dart';
 import '../services/wound_detector.dart';
 import '../services/wound_pipeline.dart';
 import 'box_select_screen.dart';
 import 'capture_screen.dart';
 import 'case_form_screen.dart';
+import 'depth_scan_screen.dart';
 import 'mask_edit_screen.dart';
 import 'result_screen.dart';
 import 'symptom_screen.dart';
@@ -106,12 +110,72 @@ class FollowUpFlow {
     try {
       final assessment = await _analyze(context, wound, capture, history);
       if (assessment == null || !context.mounted) return;
-      await _push<void>(context, ResultScreen(assessment: assessment));
+      final canScan = await UserSettingsService().getAdvancedCamera() &&
+          await DepthScanner.isSupported();
+      if (!context.mounted) return;
+      await _push<void>(
+        context,
+        ResultScreen(
+          assessment: assessment,
+          onScan: canScan ? (context) => _scan(context, assessment) : null,
+        ),
+      );
     } on RetakeException catch (e) {
       if (context.mounted) _notify(context, e.reason.message);
     } catch (e) {
       if (context.mounted) _notify(context, '分析失敗，這次沒有儲存：$e');
     }
+  }
+
+  /// 另外用 AR 拍一張有深度的照片量實際面積，回傳平方公分。
+  Future<double?> _scan(BuildContext context, Assessment assessment) async {
+    final shot = await _push<DepthPhoto>(context, const DepthScanScreen());
+    if (shot == null || !context.mounted) return null;
+    SamImage? image;
+    try {
+      final box = await _push<PixelRect>(
+        context,
+        BoxSelectScreen(
+            photo: shot.photo, width: shot.width, height: shot.height),
+      );
+      if (box == null || !context.mounted) return null;
+      image = await _encode(shot.photo, shot.width, shot.height);
+      final automatic = await _segmentBySam(image, box);
+      if (!context.mounted) return null;
+      final edited = await _push<MaskEditResult>(
+        context,
+        MaskEditScreen(
+          photo: shot.photo,
+          automatic: automatic ?? PixelMask(shot.width, shot.height),
+          notice: automatic == null ? '自動找不到傷口邊界，請用筆刷塗出傷口範圍。' : null,
+          refine: automatic == null
+              ? null
+              : (points) => image!.segment(box, points),
+        ),
+      );
+      if (edited == null) return null;
+      final area =
+          await compute((a) => measureDepthArea(a.$1, a.$2), (shot, edited.mask));
+      await store.saveDepthArea(assessment.id, area.cm2);
+      // 留下品質數據，之後用來評估準確度。
+      await PhotoStorageService().save(
+        '${assessment.id}_depth.json',
+        utf8.encode(jsonEncode({
+          'cm2': area.cm2,
+          'distance_cm': area.distanceCm,
+          'residual': area.residual,
+          'points': area.points,
+        })),
+      );
+      return area.cm2;
+    } on RetakeException catch (e) {
+      if (context.mounted) _notify(context, e.reason.message);
+    } catch (e) {
+      if (context.mounted) _notify(context, 'AR 量測失敗：$e');
+    } finally {
+      await image?.dispose();
+    }
+    return null;
   }
 
   Future<Assessment?> _analyze(
@@ -121,7 +185,7 @@ class FollowUpFlow {
     List<Assessment> history,
   ) async {
     // 使用者畫框的時候就先編碼照片，之後比較不用等。
-    final encoding = _encode(capture);
+    final encoding = _encode(capture.photo, capture.width, capture.height);
     try {
       return await _analyzeWith(context, wound, capture, history, encoding);
     } finally {
@@ -253,9 +317,9 @@ class FollowUpFlow {
   }
 
   /// SAM 載入或執行失敗時退回只用 ΔE，不中斷流程。
-  Future<SamImage?> _encode(ProcessedCapture c) async {
+  Future<SamImage?> _encode(Uint8List photo, int width, int height) async {
     try {
-      return await sam.encode(c.photo, c.width, c.height);
+      return await sam.encode(photo, width, height);
     } catch (_) {
       return null;
     }
