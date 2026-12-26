@@ -40,7 +40,9 @@ python tools/prepare_dataset.py raw dataset
 python tools/train_detector.py dataset
 ```
 
-完成後把產生的檔案改名為 `wound_det_int8.tflite`，放進 `assets/models/`。
+完成後把產生的 `wound_detector.onnx` 放進 `assets/models/`，App 就會自動啟用。
+
+> App 本身不含 Ultralytics 的程式。但 Ultralytics 主張用它訓練出來的模型也適用 AGPL-3.0，公開發布含模型的 App 前要先確認授權，或改用其他框架訓練；只要輸出格式相同，App 不用改。
 
 ## 3. 評估邊界準不準
 

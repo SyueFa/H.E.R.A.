@@ -64,7 +64,7 @@ flowchart TD
 | App 開發 | Flutter（Android、iOS） |
 | 相機 | `camera` 套件；Android 另有直接使用 Camera2 的進階相機（測試中，預設關閉） |
 | 邊界分割 | MobileSAM（ONNX，約 19 MB，內建於 App），以 `flutter_onnxruntime` 執行 |
-| 傷口定位 | `ultralytics_yolo`，**模型尚未訓練**，目前由使用者手動畫框 |
+| 傷口定位 | YOLO 格式的 ONNX 模型，同樣以 `flutter_onnxruntime` 執行；**模型尚未訓練**，目前由使用者手動畫框 |
 | 顏色分析 | 線性 RGB、CIELAB、CIEDE2000、HSV（純 Dart） |
 | 決策邏輯 | 規則判斷，見[癒合判定決策樹](#癒合判定決策樹) |
 | 本機儲存 | SQLite（`sqflite`）；照片存在 App 專屬目錄 |
@@ -170,7 +170,7 @@ flowchart TD
 - **顏色**：Android 進階相機在支援的手機上會拍 RAW。其他情況使用手機處理過的 JPEG，顏色只能近似。
 - **RAW 尚未實機驗證**：顯影只用合成資料與模擬器測試過。
 - **備份**：Android 不會備份到雲端，但換手機時可以直接轉移。iOS 的資料仍會跟著使用者自己的 iCloud 備份設定走。
-- **套件授權**：`ultralytics_yolo` 採 AGPL-3.0，與本專案的 MIT 授權是否相容仍待確認。
+- **模型授權**：App 不使用 AGPL 套件。但若用 Ultralytics 訓練傷口定位模型，Ultralytics 主張模型也適用 AGPL-3.0，發布前要先確認。
 - **規劃中的新功能（URS v2，尚未開發）**：
   - **報告 QR Code 分享**：讓醫師掃描後以自己的裝置檢視。需要雲端與分享權限設計，且涉及敏感健康資料與隱私評估，列為第二階段，尚在評估。
   - **3D 人體模型傷口定位與管理**：以人體模型選擇受傷部位、顯示傷口標記、管理多個傷口；技術與模型授權待評估，可先以 2D 人形圖驗證流程。
