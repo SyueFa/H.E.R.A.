@@ -69,7 +69,13 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
         (c) => c.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
-      _controller = CameraController(backCamera, ResolutionPreset.high);
+      // 只拍照不錄影，關掉收音，避免多要求一個用不到的麥克風權限
+      // （iOS 沒宣告麥克風用途時，要求該權限會直接閃退）。
+      _controller = CameraController(
+        backCamera,
+        ResolutionPreset.high,
+        enableAudio: false,
+      );
       await _controller!.initialize();
     } catch (e) {
       // 常見於桌機模擬器（沒有實體 Webcam，或沒有正確設定虛擬相機）。
