@@ -11,6 +11,7 @@ import android.hardware.camera2.CameraManager
 import android.media.Image
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Surface
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.CameraConfigFilter
@@ -261,15 +262,25 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                     points[i] -= left
                     points[i + 1] -= top
                 }
+                // 鏡頭參數對應的影像尺寸不一定等於拿到的影像，要換算到同一個尺寸。
+                val (lensWidth, lensHeight) = lens.imageDimensions
+                val sx = image.width.toDouble() / lensWidth
+                val sy = image.height.toDouble() / lensHeight
+                Log.i(
+                    "wound-depth",
+                    "影像 ${image.width}x${image.height}，鏡頭 ${lensWidth}x$lensHeight，" +
+                        "焦距 ${lens.focalLength.toList()}，中心 ${lens.principalPoint.toList()}，" +
+                        "裁切 $left,$top,$side，旋轉 $rotation，深度點 ${points.size / 3}",
+                )
                 return mapOf(
                     "photo" to jpeg(image, left, top, side),
                     "side" to side,
                     "rotation" to rotation,
                     "points" to points,
-                    "fx" to lens.focalLength[0].toDouble(),
-                    "fy" to lens.focalLength[1].toDouble(),
-                    "cx" to lens.principalPoint[0].toDouble() - left,
-                    "cy" to lens.principalPoint[1].toDouble() - top,
+                    "fx" to lens.focalLength[0] * sx,
+                    "fy" to lens.focalLength[1] * sy,
+                    "cx" to lens.principalPoint[0] * sx - left,
+                    "cy" to lens.principalPoint[1] * sy - top,
                 )
             }
         }
