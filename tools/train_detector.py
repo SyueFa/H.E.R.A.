@@ -2,12 +2,13 @@
 import argparse
 from pathlib import Path
 
+SIZE = 640  # 要跟 App 的 WoundDetector.inputSide 一致
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path, help="prepare_dataset.py 的輸出資料夾")
     parser.add_argument("--epochs", type=int, default=150)
-    parser.add_argument("--size", type=int, default=640)
     parser.add_argument("--batch", type=int, default=16)
     args = parser.parse_args()
 
@@ -18,7 +19,7 @@ def main():
     model.train(
         data=data,
         epochs=args.epochs,
-        imgsz=args.size,
+        imgsz=SIZE,
         batch=args.batch,
         patience=30,
         # 紅色深淺是判斷傷口的重要線索，色相只做小幅變化。
@@ -29,7 +30,8 @@ def main():
     best = YOLO(model.trainer.best)
     result = best.val(data=data, split="test")
     print(f"測試集 mAP50 {result.box.map50:.3f}，mAP50-95 {result.box.map:.3f}")
-    print("匯出完成：", best.export(format="tflite", int8=True, data=data, imgsz=args.size))
+    exported = Path(best.export(format="onnx", opset=17, simplify=False, imgsz=SIZE))
+    print("匯出完成：", exported.replace(exported.with_name("wound_detector.onnx")))
 
 
 if __name__ == "__main__":

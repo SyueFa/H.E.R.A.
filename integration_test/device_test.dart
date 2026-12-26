@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hera/imaging/pixel_mask.dart';
 import 'package:hera/imaging/torch_capture.dart';
 import 'package:hera/services/android_capture_service.dart';
 import 'package:hera/services/sam_segmenter.dart';
+import 'package:hera/services/wound_detector.dart';
 import 'package:image/image.dart' as img;
 import 'package:integration_test/integration_test.dart';
 
@@ -12,6 +15,19 @@ import 'package:integration_test/integration_test.dart';
 /// 執行前要先授予相機權限。
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('傷口定位模型能在手機上執行', (tester) async {
+    final file = File('${Directory.systemTemp.path}/detector.onnx');
+    await file.writeAsBytes(base64Decode(_detectorModel));
+    final detector = WoundDetector.withSession(
+        await OnnxRuntime().createSession(file.path));
+    final photo = img.encodeJpg(img.Image(width: 640, height: 640));
+    final found = await detector.detect(photo, 640, 640);
+    await detector.dispose();
+    await file.delete();
+    expect([for (final b in found) (b.left, b.top, b.right, b.bottom)],
+        [(270, 220, 370, 420)]);
+  });
 
   testWidgets('原生相機能開啟、預覽、連拍、重新開啟', (tester) async {
     final capabilities = await CameraCapabilities.load();
@@ -81,3 +97,11 @@ void main() {
     await sam.dispose();
   });
 }
+
+/// 固定輸出三個框的小模型，只用來測試執行與解讀流程。
+const _detectorModel =
+    'CAg68AEKKAoGaW1hZ2VzEgFtIgpSZWR1Y2VNZWFuKg8KCGtlZXBkaW1zGACgAQIKDwoB'
+    'bQoBehICbXoiA011bAoVCgFjCgJtehIHb3V0cHV0MCIDQWRkEgFnKkkIAQgFCAMQAUIB'
+    'Y0o8AACgQwAAoUMAAEhDAACgQwAAoEMAAMhCAADIQgAAyEIAAEhCAABIQwAASEMAAEhC'
+    'ZmZmP5qZGT/NzMw9KgsQAUIBekoEAAAAAFoiCgZpbWFnZXMSGAoWCAESEgoCCAEKAggD'
+    'CgMIgAUKAwiABWIdCgdvdXRwdXQwEhIKEAgBEgwKAggBCgIIBQoCCANCBAoAEBE=';

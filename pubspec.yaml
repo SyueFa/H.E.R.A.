@@ -14,8 +14,6 @@ dependencies:
   camera: ^0.12.0+2
 
   # YOLO 推論
-  ultralytics_yolo: ^0.6.14
-
   # 純 Dart 影像處理
   image: ^4.2.0
   flutter_onnxruntime: ^1.10.0

@@ -250,16 +250,34 @@ void main() {
         scrollable: find.byType(Scrollable).first);
   });
 
-  test('偵測結果換算成影像座標，缺欄位的略過', () {
-    final boxes = WoundDetector.parseBoxes({
-      'boxes': [
-        {'x1_norm': 0.1, 'y1_norm': 0.2, 'x2_norm': 0.5, 'y2_norm': 1.2},
-        {'x1_norm': 0.1},
-      ],
-    }, 100, 200);
-    final b = boxes.single;
-    expect((b.left, b.top, b.right, b.bottom), (10, 40, 50, 200));
-    expect(WoundDetector.parseBoxes({}, 100, 200), isEmpty);
+  test('定位模型的輸出換算成影像座標，重疊的框只留一個', () {
+    // 100×200 的照片放大 3.2 倍，左右各補 160。
+    const boxes = [
+      [320.0, 320.0, 160.0, 320.0, 0.9],
+      [325.0, 320.0, 160.0, 320.0, 0.7],
+      [240.0, 600.0, 64.0, 160.0, 0.5],
+      [320.0, 100.0, 64.0, 64.0, 0.1],
+    ];
+    final values = [
+      for (var row = 0; row < 5; row++)
+        for (final b in boxes) b[row],
+    ];
+    final found = WoundDetector.parseBoxes(values, [1, 5, 4], 100, 200);
+    expect([for (final b in found) (b.left, b.top, b.right, b.bottom)],
+        [(25, 50, 75, 150), (15, 162, 35, 200)]);
+    expect(() => WoundDetector.parseBoxes(values, [1, 4, 5], 100, 200),
+        throwsFormatException);
+  });
+
+  test('定位模型的輸入等比例置中，空白補灰色', () {
+    final photo = img.Image(width: 100, height: 200)
+      ..clear(img.ColorRgb8(255, 0, 0));
+    final input =
+        WoundDetector.prepareInput(Uint8List.fromList(img.encodePng(photo)));
+    const plane = 640 * 640, middle = 320 * 640 + 320, side = 320 * 640 + 10;
+    expect(input[middle], 1);
+    expect(input[plane + middle], 0);
+    expect(input[side], closeTo(114 / 255, 1e-6));
   });
 
   test('原生相機缺少任何鏡頭資料時不換算面積', () {
