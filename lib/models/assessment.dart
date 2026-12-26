@@ -1,3 +1,4 @@
+import '../body/body_location.dart';
 import '../imaging/area_estimation.dart';
 import '../imaging/color_math.dart';
 import '../imaging/tissue_analysis.dart';
@@ -23,6 +24,9 @@ class WoundCase {
   /// 使用者略過顏色檢查，自行確認是皮膚。
   final bool baselineForced;
 
+  /// 在人體模型上的位置。沒有標記時是 null。
+  final BodyLocation? location;
+
   const WoundCase({
     required this.id,
     required this.label,
@@ -32,6 +36,7 @@ class WoundCase {
     this.baselineSkin,
     this.baselineColorId = 'jpeg',
     this.baselineForced = false,
+    this.location,
   });
 
   bool get isReady =>
@@ -44,6 +49,7 @@ class WoundCase {
     Rgb? baselineSkin,
     String? baselineColorId,
     bool? baselineForced,
+    BodyLocation? location,
   }) =>
       WoundCase(
         id: id,
@@ -54,6 +60,7 @@ class WoundCase {
         baselineSkin: baselineSkin ?? this.baselineSkin,
         baselineColorId: baselineColorId ?? this.baselineColorId,
         baselineForced: baselineForced ?? this.baselineForced,
+        location: location ?? this.location,
       );
 }
 

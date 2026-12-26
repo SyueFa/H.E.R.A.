@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hera/body/body_location.dart';
 import 'package:hera/imaging/area_estimation.dart';
 import 'package:hera/imaging/tissue_analysis.dart';
 import 'package:hera/models/assessment.dart';
@@ -36,6 +37,8 @@ void main() {
       type: WoundType.abrasion,
       baselineSkin: (r: 0.5, g: 0.3, b: 0.2),
       baselineForced: true,
+      location: const BodyLocation(
+          BodyPart.leftKnee, (x: 0.1, y: 0.52, z: 0.06), 0.9),
     );
     await store.saveCase(c);
     final photo = p.join(docs.path, 'wound_photos', 'a.jpg');
@@ -58,6 +61,8 @@ void main() {
     final reopened = AssessmentStore();
     final rc = (await reopened.getCases()).single;
     expect(rc.isReady, true);
+    expect((rc.location!.label, rc.location!.point),
+        ('左膝', (x: 0.1, y: 0.52, z: 0.06)));
     expect((rc.label, rc.type, rc.injuredOn, rc.baselineSkin, rc.baselineForced),
         (c.label, c.type, c.injuredOn, c.baselineSkin, true));
     final a = (await reopened.getAssessments('c1')).single;

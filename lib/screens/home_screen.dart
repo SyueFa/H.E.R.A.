@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import '../body/body_location.dart';
 import '../models/app_theme.dart';
 import '../models/assessment.dart';
 import '../models/healing_status.dart';
 import '../services/assessment_store.dart';
 import '../services/reminder_service.dart';
 import '../services/report_service.dart';
+import 'body_screens.dart';
 import 'care_screen.dart';
 import 'follow_up_flow.dart';
 import 'history_screen.dart';
@@ -68,6 +70,21 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
 
+  void _openHistory(BuildContext context, WoundCase c) => Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => HistoryScreen(wound: c, store: widget.store),
+        ),
+      );
+
+  Future<void> _setLocation(WoundCase c) async {
+    final at = await Navigator.push<BodyLocation>(
+      context,
+      MaterialPageRoute(builder: (_) => BodyPickScreen(initial: c.location)),
+    );
+    if (at != null) await widget.store.saveCase(c.copyWith(location: at));
+  }
+
   Future<void> _share(WoundCase c) async {
     final messenger = ScaffoldMessenger.of(context);
     void say(String text) => messenger
@@ -129,6 +146,21 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('傷口追蹤',
             style: TextStyle(fontWeight: FontWeight.w700)),
+        actions: [
+          IconButton(
+            tooltip: '傷口位置',
+            icon: const Icon(Icons.accessibility_new),
+            onPressed: cases == null || cases.isEmpty
+                ? null
+                : () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => BodyOverviewScreen(
+                            cases: cases, onOpen: _openHistory),
+                      ),
+                    ),
+          ),
+        ],
       ),
       body: _error != null
           ? Center(child: Text(_error!))
@@ -161,6 +193,8 @@ class _HomeScreenState extends State<HomeScreen> {
         title:
             Text(c.label, style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text([
+          if (c.location != null && c.location!.label != c.label)
+            c.location!.label,
           if (c.type != null) c.type!.label,
           if (injured != null) '${injured.month}/${injured.day} 受傷',
           if (!c.isReady) '資料未完成',
@@ -172,12 +206,7 @@ class _HomeScreenState extends State<HomeScreen> {
             IconButton(
               tooltip: '查看趨勢',
               icon: const Icon(Icons.show_chart),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => HistoryScreen(wound: c, store: widget.store),
-                ),
-              ),
+              onPressed: () => _openHistory(context, c),
             ),
             IconButton(
               tooltip: '拍攝新紀錄',
@@ -190,6 +219,9 @@ class _HomeScreenState extends State<HomeScreen> {
               itemBuilder: (_) => [
                 PopupMenuItem(
                     value: () => _openCare(c), child: const Text('擦藥提醒與紀錄')),
+                PopupMenuItem(
+                    value: () => _setLocation(c),
+                    child: Text(c.location == null ? '標記傷口位置' : '修改傷口位置')),
                 PopupMenuItem(
                     value: () => _share(c), child: const Text('匯出 PDF 報告')),
                 PopupMenuItem(
