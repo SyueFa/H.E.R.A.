@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 傷口照片與紀錄屬於敏感健康資料，只留在本機。
-     Android 12 以上，allowBackup="false" 不保證會擋下裝置對裝置轉移，
-     所以在這裡明確排除雲端備份與裝置轉移。 -->
+<!-- Android 12 以上：傷口照片與紀錄屬於敏感健康資料，不備份到雲端。
+     刻意不寫 <device-transfer>：沒有這一段時，系統允許手機對手機直接轉移，
+     使用者換手機才能保留紀錄。 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
@@ -14,15 +14,4 @@
         <exclude domain="device_database" path="." />
         <exclude domain="device_sharedpref" path="." />
     </cloud-backup>
-    <device-transfer>
-        <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="." />
-        <exclude domain="external" path="." />
-        <exclude domain="device_root" path="." />
-        <exclude domain="device_file" path="." />
-        <exclude domain="device_database" path="." />
-        <exclude domain="device_sharedpref" path="." />
-    </device-transfer>
 </data-extraction-rules>
