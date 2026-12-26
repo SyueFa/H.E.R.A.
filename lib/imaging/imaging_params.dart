@@ -15,6 +15,7 @@ abstract final class ImagingParams {
   // 連拍對齊
   static const maxShiftRatio = 0.08;
   static const minAlignmentScore = 0.35;
+  static const minTexture = 0.004;
 
   // 補光差分
   static const minTorchRatio = 0.35;

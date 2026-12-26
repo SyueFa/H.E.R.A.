@@ -122,6 +122,26 @@ void main() {
     expect(diff / n, lessThan(0.005));
   });
 
+  test('沒有紋理的白紙不會被誤判成手晃動', () {
+    img.Image paper(int level, int seed) {
+      final noise = Random(seed);
+      final out = img.Image(width: w, height: h);
+      for (final p in out) {
+        final d = ((p.x - w / 2).abs() + (p.y - h / 2).abs()) / 8;
+        p.setRgb(level - d + noise.nextInt(3), level - d + noise.nextInt(3),
+            level - d + noise.nextInt(3));
+      }
+      return out;
+    }
+
+    final c = processCapture(
+      torch: [paper(200, 1), paper(200, 2), paper(200, 3)],
+      ambientBefore: [paper(60, 4)],
+      ambientAfter: [paper(60, 5)],
+    );
+    expect(buildFlatField(c.torchOnly), everyElement(greaterThan(0)));
+  });
+
   test('環境太亮要求換地方', () {
     expect(() => capture(ambient: [0.8, 0.8, 0.8], torchLevel: 0.1),
         retake(RetakeReason.tooBright));

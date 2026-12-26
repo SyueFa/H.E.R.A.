@@ -151,9 +151,10 @@ LinearImage _alignedMean(
   required bool required,
 }) {
   final sum = LinearImage(reference.width, reference.height);
+  final alignable = hasTexture(reference);
   for (final frame in frames) {
     Shift shift = (dx: 0, dy: 0, score: 1);
-    if (!identical(frame, reference)) {
+    if (alignable && !identical(frame, reference)) {
       shift = estimateShift(reference, frame);
       if (shift.score < ImagingParams.minAlignmentScore) {
         if (required) throw const RetakeException(RetakeReason.moved);
