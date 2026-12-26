@@ -6,6 +6,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 class UserSettingsService {
   static const _keyDisplayName = 'user_display_name';
   static const _keyNotificationsEnabled = 'notifications_enabled';
+  static const _keyAdvancedCamera = 'advanced_camera';
+
+  /// 進階相機還沒有在足夠多的手機上測過，預設關閉。
+  Future<bool> getAdvancedCamera() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyAdvancedCamera) ?? false;
+  }
+
+  Future<void> setAdvancedCamera(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyAdvancedCamera, enabled);
+  }
 
   Future<String> getDisplayName() async {
     final prefs = await SharedPreferences.getInstance();

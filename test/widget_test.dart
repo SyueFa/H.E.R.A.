@@ -15,6 +15,7 @@ import 'package:hera/screens/case_form_screen.dart';
 import 'package:hera/screens/history_screen.dart';
 import 'package:hera/screens/mask_edit_screen.dart';
 import 'package:hera/screens/symptom_screen.dart';
+import 'package:hera/services/android_capture_service.dart';
 import 'package:hera/services/assessment_store.dart';
 import 'package:hera/services/capture_service.dart';
 import 'package:hera/services/sam_segmenter.dart';
@@ -259,6 +260,22 @@ void main() {
     final b = boxes.single;
     expect((b.left, b.top, b.right, b.bottom), (10, 40, 50, 200));
     expect(WoundDetector.parseBoxes({}, 100, 200), isEmpty);
+  });
+
+  test('原生相機缺少任何鏡頭資料時不換算面積', () {
+    final full = <String, Object?>{
+      'torch': ['t'], 'ambientBefore': ['b'], 'ambientAfter': ['a'],
+      'distanceCm': 20.0, 'focalLengthMm': 5.0, 'sensorLongSideMm': 6.0,
+      'distanceCalibrated': false,
+    };
+    final shots = AndroidCaptureService.parseShots(full);
+    expect(shots.all, ['b', 't', 'a']);
+    expect(shots.geometry!.distanceCm, 20);
+    expect(shots.geometry!.distanceCalibrated, false);
+    for (final key in ['distanceCm', 'focalLengthMm', 'sensorLongSideMm']) {
+      expect(AndroidCaptureService.parseShots({...full, key: null}).geometry,
+          isNull);
+    }
   });
 
   test('遮罩存成 PNG 再讀回來不變', () {

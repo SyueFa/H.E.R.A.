@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:typed_data';
-import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../imaging/torch_capture.dart';
 import '../models/app_theme.dart';
 import '../services/capture_service.dart';
 import '../services/photo_storage_service.dart';
+import '../services/user_settings_service.dart';
 import '../services/wound_pipeline.dart';
 
 /// 拍攝畫面。連拍並處理完後，交給 [onCaptured] 做後續檢查：
@@ -37,7 +37,7 @@ class CaptureScreen<T> extends StatefulWidget {
 
 class _CaptureScreenState<T> extends State<CaptureScreen<T>>
     with WidgetsBindingObserver {
-  final _camera = CaptureService();
+  CaptureService? _camera;
   final _photos = PhotoStorageService();
   static const _pipeline = WoundPipeline();
 
@@ -59,9 +59,11 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _queue(_camera.close);
+    _queue(_closeCamera);
     super.dispose();
   }
+
+  Future<void> _closeCamera() async => _camera?.close();
 
   /// 開關相機依序執行，避免切換 App 時同時開關。
   Future<void> _queue(Future<void> Function() task) =>
@@ -70,19 +72,20 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
   void _open() => _queue(() async {
         if (!mounted) return;
         try {
-          await _camera.open();
+          final camera = _camera ??= CaptureService(
+              advanced: await UserSettingsService().getAdvancedCamera());
+          await camera.open();
           if (mounted) {
             setState(() {
               _ready = true;
               _error = null;
             });
           }
-        } on CameraException catch (e) {
-          final denied = e.code.startsWith('CameraAccess');
+        } on CaptureException catch (e) {
           if (mounted) {
-            setState(() => _error = denied
+            setState(() => _error = e.permissionDenied
                 ? '需要相機權限才能拍照，請到系統設定開啟。'
-                : '相機無法開啟：${e.description ?? e.code}');
+                : '相機無法開啟：${e.message}');
           }
         }
       });
@@ -91,7 +94,7 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       if (_ready) setState(() => _ready = false);
-      _queue(_camera.close);
+      _queue(_closeCamera);
     } else if (state == AppLifecycleState.resumed && !_ready) {
       _open();
     }
@@ -105,7 +108,7 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
     });
     CaptureShots? shots;
     try {
-      shots = await _camera.capture();
+      shots = await _camera!.capture();
       final capture = await _pipeline.process(shots, widget.flatField);
       await _finish(capture, force: false);
     } on RetakeException catch (e) {
@@ -148,7 +151,6 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
 
   @override
   Widget build(BuildContext context) {
-    final controller = _camera.controller;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(title: Text(widget.title)),
@@ -170,16 +172,16 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
                             textAlign: TextAlign.center,
                             style: const TextStyle(color: Colors.white)),
                       )
-                    : !_ready || controller == null
+                    : !_ready
                         ? const CircularProgressIndicator()
-                        : CameraPreview(
-                            controller,
-                            child: widget.showCenterFrame
+                        : _camera!.preview(
+                            overlay: widget.showCenterFrame
                                 ? const _CenterFrame()
                                 : null,
                           ),
               ),
             ),
+            if (_ready) _DistanceHint(distanceCm: _camera!.distanceCm),
             if (_message != null)
               Container(
                 width: double.infinity,
@@ -210,6 +212,30 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
       ),
     );
   }
+}
+
+/// 即時距離提示。手機沒有提供距離時不顯示。
+class _DistanceHint extends StatelessWidget {
+  final ValueListenable<double?> distanceCm;
+  const _DistanceHint({required this.distanceCm});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: distanceCm,
+        builder: (context, cm, _) {
+          if (cm == null) return const SizedBox.shrink();
+          final text = cm < 15
+              ? '太近，請拉遠一點'
+              : cm > 25
+                  ? '太遠，請靠近一點'
+                  : '距離剛好';
+          return Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('$text（約 ${cm.round()} 公分）',
+                style: const TextStyle(color: Colors.white)),
+          );
+        },
+      );
 }
 
 class _CenterFrame extends StatelessWidget {

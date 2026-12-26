@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
+import '../services/android_capture_service.dart';
 import '../services/assessment_store.dart';
 import '../services/user_settings_service.dart';
 import '../services/wound_pipeline.dart';
@@ -19,6 +21,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _settings = UserSettingsService();
   final _nameController = TextEditingController();
   bool _notificationsEnabled = true;
+  bool _advancedCamera = false;
   bool _loading = true;
 
   @override
@@ -30,12 +33,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     final name = await _settings.getDisplayName();
     final notif = await _settings.getNotificationsEnabled();
+    final advanced = await _settings.getAdvancedCamera();
     if (!mounted) return;
     setState(() {
       _nameController.text = name;
       _notificationsEnabled = notif;
+      _advancedCamera = advanced;
       _loading = false;
     });
+  }
+
+  Future<void> _showCapabilities() async {
+    String text;
+    try {
+      final c = await CameraCapabilities.load();
+      text = [
+        for (final f in c.features.entries) '${f.value ? '✅' : '❌'} ${f.key}',
+        '對焦距離：${c.distance}',
+      ].join('\n');
+    } catch (e) {
+      text = '讀取失敗：$e';
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('這支手機的相機'),
+        content: Text(text, style: const TextStyle(height: 1.8)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('關閉')),
+        ],
+      ),
+    );
   }
 
   Future<void> _calibrate() async {
@@ -132,6 +163,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onTap: _calibrate,
                   ),
                 ),
+                if (defaultTargetPlatform == TargetPlatform.android)
+                  Card(
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          title: const Text('進階相機（測試中）'),
+                          subtitle: const Text(
+                              '顏色更穩定，支援的手機還能換算實際面積。切換後請重做補光校正。'),
+                          value: _advancedCamera,
+                          onChanged: (value) {
+                            setState(() => _advancedCamera = value);
+                            _settings.setAdvancedCamera(value);
+                          },
+                        ),
+                        ListTile(
+                          title: const Text('檢查相機支援的功能'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _showCapabilities,
+                        ),
+                      ],
+                    ),
+                  ),
                 const SizedBox(height: 24),
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 4),
