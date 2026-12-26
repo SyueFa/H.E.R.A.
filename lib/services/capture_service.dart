@@ -12,6 +12,13 @@ class CaptureShots {
   final List<String> ambientBefore;
   final List<String> ambientAfter;
 
+  /// 是 RAW 顯影的線性影像，不是 JPEG。
+  final bool raw;
+
+  /// 顏色處理方式的代號。代號不同的照片，顏色不能直接比較。
+  final String colorId;
+  static const jpegColor = 'jpeg';
+
   /// 換算實際面積用的鏡頭資料。手機沒有提供時是 null。
   final CameraGeometry? geometry;
 
@@ -19,6 +26,8 @@ class CaptureShots {
     required this.torch,
     required this.ambientBefore,
     required this.ambientAfter,
+    this.raw = false,
+    this.colorId = jpegColor,
     this.geometry,
   });
 
@@ -47,7 +56,9 @@ abstract interface class CaptureService {
 
   /// 目前的拍攝距離。無法得知時是 null。
   ValueListenable<double?> get distanceCm;
-  Future<CaptureShots> capture();
+
+  /// [resetColor] 重新取得這支手機的 RAW 顏色係數，只在補光校正時使用。
+  Future<CaptureShots> capture({bool resetColor = false});
   Future<void> close();
 }
 
@@ -109,7 +120,7 @@ class PluginCaptureService implements CaptureService {
   }
 
   @override
-  Future<CaptureShots> capture() async {
+  Future<CaptureShots> capture({bool resetColor = false}) async {
     final camera = _controller;
     if (camera == null) throw StateError('相機還沒開啟');
     Future<String> shoot() async => (await camera.takePicture()).path;

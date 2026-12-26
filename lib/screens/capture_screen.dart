@@ -18,6 +18,9 @@ class CaptureScreen<T> extends StatefulWidget {
   final Future<T> Function(ProcessedCapture capture, {required bool force})
       onCaptured;
 
+  /// 補光校正時重新取得 RAW 顏色係數。
+  final bool resetColor;
+
   /// 使用者可以自行略過的原因，連續失敗兩次後才會出現略過按鈕。
   final Set<RetakeReason> skippable;
 
@@ -28,6 +31,7 @@ class CaptureScreen<T> extends StatefulWidget {
     required this.onCaptured,
     this.showCenterFrame = false,
     this.flatField,
+    this.resetColor = false,
     this.skippable = const {},
   });
 
@@ -108,7 +112,7 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
     });
     CaptureShots? shots;
     try {
-      shots = await _camera!.capture();
+      shots = await _camera!.capture(resetColor: widget.resetColor);
       final capture = await _pipeline.process(shots, widget.flatField);
       await _finish(capture, force: false);
     } on RetakeException catch (e) {

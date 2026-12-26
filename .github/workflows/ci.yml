@@ -53,6 +53,8 @@ jobs:
             sleep "$delay"
           done
           flutter build apk --debug
+      - name: 原生程式單元測試
+        run: cd android && ./gradlew :app:testDebugUnitTest
 
   device:
     name: Android 模擬器測試

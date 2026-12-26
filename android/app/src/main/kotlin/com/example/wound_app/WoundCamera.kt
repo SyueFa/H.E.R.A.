@@ -16,7 +16,11 @@ import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.ColorSpaceTransform
+import android.hardware.camera2.params.RggbChannelVector
+import android.media.Image
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -27,6 +31,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import java.io.File
+import java.nio.ByteOrder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -36,7 +41,8 @@ import kotlin.math.abs
 /**
  * 直接使用 Camera2 連拍「無補光 → 補光 → 無補光」。
  *
- * 比 camera 套件多做到：鎖定白平衡、固定 sRGB 色調曲線、回報對焦距離與鏡頭參數。
+ * 比 camera 套件多做到：鎖定白平衡、拍 RAW、回報對焦距離與鏡頭參數。
+ * 不支援 RAW 的手機改拍 JPEG，並盡量固定使用 sRGB 色調曲線。
  * 所有相機操作都在單一工作執行緒依序執行。
  */
 class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
@@ -59,6 +65,8 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
     private var reader: ImageReader? = null
     private var info: CameraCharacteristics? = null
     private var pendingOpen: MethodChannel.Result? = null
+    private var pendingRaw = true
+    private var usingRaw = false
 
     @Volatile private var latest: TotalCaptureResult? = null
     @Volatile private var frames = 0L
@@ -70,8 +78,10 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "capabilities" -> background(result) { capabilities() }
-            "open" -> openWithPermission(result)
-            "capture" -> background(result) { capture() }
+            "open" -> openWithPermission(result, call.argument<Boolean>("raw") ?: true)
+            "capture" -> background(result) {
+                capture(call.argument<Boolean>("resetColor") ?: false)
+            }
             "close" -> background(result) { close(); null }
             else -> result.notImplemented()
         }
@@ -101,14 +111,15 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
 
     // ---- 權限 ----
 
-    private fun openWithPermission(result: MethodChannel.Result) {
+    private fun openWithPermission(result: MethodChannel.Result, raw: Boolean) {
         val granted = activity.checkSelfPermission(Manifest.permission.CAMERA)
         if (granted == PackageManager.PERMISSION_GRANTED) {
-            background(result) { open() }
+            background(result) { open(raw) }
         } else if (pendingOpen != null) {
             result.error("camera", "已經在要求相機權限", null)
         } else {
             pendingOpen = result
+            pendingRaw = raw
             activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), PERMISSION_REQUEST)
         }
     }
@@ -119,7 +130,7 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
         pendingOpen = null
         val granted = activity.checkSelfPermission(Manifest.permission.CAMERA)
         if (granted == PackageManager.PERMISSION_GRANTED) {
-            background(result) { open() }
+            background(result) { open(pendingRaw) }
         } else {
             result.error("permission", "沒有相機權限", null)
         }
@@ -136,7 +147,7 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
         val c = manager.getCameraCharacteristics(backCamera())
         val modes = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
         return mapOf(
-            "raw" to modes.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW),
+            "raw" to (rawSize(c) != null),
             "manualSensor" to
                 modes.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR),
             "torch" to (c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true),
@@ -160,11 +171,42 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
         c.get(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)
             ?.contains(CameraMetadata.TONEMAP_MODE_PRESET_CURVE) == true
 
+    /** 可以用來分析的 RAW 尺寸。缺少顯影需要的資料時是 null。 */
+    private fun rawSize(c: CameraCharacteristics): Size? {
+        val modes = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: return null
+        val results = c.availableCaptureResultKeys
+        val cfa = c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
+        if (!modes.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW) ||
+            cfa == null || cfa !in 0..3 ||
+            c.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN) == null ||
+            c.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) == null ||
+            CaptureResult.COLOR_CORRECTION_GAINS !in results ||
+            CaptureResult.COLOR_CORRECTION_TRANSFORM !in results
+        ) return null
+        // 一次要留住六張，太大的 RAW 會吃光記憶體。
+        return c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.RAW_SENSOR)
+            ?.filter { it.width.toLong() * it.height <= MAX_RAW_PIXELS }
+            ?.maxByOrNull { it.width.toLong() * it.height }
+    }
+
     // ---- 開關 ----
 
+    private fun open(raw: Boolean): Map<String, Any> {
+        if (raw && rawSize(manager.getCameraCharacteristics(backCamera())) != null) {
+            try {
+                return openWith(raw = true)
+            } catch (e: CameraError) {
+                // 有些手機宣稱支援 RAW 卻開不起來，改用 JPEG。
+            }
+        }
+        return openWith(raw = false)
+    }
+
     @SuppressLint("MissingPermission")
-    private fun open(): Map<String, Any> {
+    private fun openWith(raw: Boolean): Map<String, Any> {
         close()
+        usingRaw = raw
         try {
             val id = backCamera()
             val c = manager.getCameraCharacteristics(id)
@@ -175,7 +217,8 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
                 ?: throw CameraError("camera", "無法取得感光元件尺寸")
             // 長寬比要跟感光元件一致，照片才會涵蓋整個感光元件，面積換算才正確。
             val aspect = active.width().toDouble() / active.height()
-            val still = pickSize(map.getOutputSizes(ImageFormat.JPEG), aspect, 1600)
+            val still = if (raw) rawSize(c)!!
+            else pickSize(map.getOutputSizes(ImageFormat.JPEG), aspect, 1600)
             val view = pickSize(
                 map.getOutputSizes(SurfaceTexture::class.java), aspect, 960,
             )
@@ -185,7 +228,10 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
             entry.surfaceTexture().setDefaultBufferSize(view.width, view.height)
             val surface = Surface(entry.surfaceTexture())
             preview = surface
-            val images = ImageReader.newInstance(still.width, still.height, ImageFormat.JPEG, 2)
+            val images = ImageReader.newInstance(
+                still.width, still.height,
+                if (raw) ImageFormat.RAW_SENSOR else ImageFormat.JPEG, SHOTS + 1,
+            )
             reader = images
 
             val opened = CompletableFuture<CameraDevice>()
@@ -232,6 +278,7 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
                 "textureId" to entry.id(),
                 "width" to if (rotated) view.height else view.width,
                 "height" to if (rotated) view.width else view.height,
+                "raw" to raw,
             )
         } catch (e: Exception) {
             close()
@@ -344,13 +391,29 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
         if (frames == start) throw CameraError("camera", "相機沒有回應")
     }
 
-    private fun capture(): Map<String, Any?> {
+    private class Shot(val image: Image, val result: TotalCaptureResult)
+
+    private fun capture(resetColor: Boolean): Map<String, Any?> {
         val s = session ?: throw CameraError("camera", "相機還沒開啟")
         val c = info!!
-        val before = mutableListOf<String>()
-        val torch = mutableListOf<String>()
-        val after = mutableListOf<String>()
-        var lit: TotalCaptureResult? = null
+        val shots = mutableListOf<Shot>()
+        val files = mutableListOf<String>()
+        try {
+            burst(s, shots)
+            // 拍完才處理，連拍的間隔越短越不容易晃動。
+            val lit = shots[2].result
+            val color = if (usingRaw) rawColor(lit, resetColor) else null
+            for (shot in shots) files += save(shot, color)
+            return describe(c, lit, files, color)
+        } catch (e: Exception) {
+            files.forEach { File(it).delete() }
+            throw e
+        } finally {
+            shots.forEach { it.image.close() }
+        }
+    }
+
+    private fun burst(s: CameraCaptureSession, shots: MutableList<Shot>) {
         try {
             // 先開燈測光、對焦再鎖定，後面每張都沿用同一組設定。
             showPreview(torch = true, locked = false)
@@ -366,20 +429,13 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
 
             showPreview(torch = false, locked = true)
             waitFrames(5, 1500)
-            repeat(2) { before += still(torch = false).first }
+            repeat(2) { shots += still(torch = false) }
             showPreview(torch = true, locked = true)
             waitFrames(5, 1500)
-            repeat(3) {
-                val (path, result) = still(torch = true)
-                torch += path
-                lit = result
-            }
+            repeat(3) { shots += still(torch = true) }
             showPreview(torch = false, locked = true)
             waitFrames(5, 1500)
-            after += still(torch = false).first
-        } catch (e: Exception) {
-            (before + torch + after).forEach { File(it).delete() }
-            throw e
+            shots += still(torch = false)
         } finally {
             runCatching {
                 s.capture(
@@ -395,20 +451,29 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
                 showPreview(torch = false, locked = false)
             }
         }
+    }
 
+    private fun describe(
+        c: CameraCharacteristics,
+        lit: CaptureResult,
+        files: List<String>,
+        color: RawColor?,
+    ): Map<String, Any?> {
         val physical = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
         val pixels = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
         val active = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         val sensorLong = if (physical == null || pixels == null || active == null) null
         else physical.width.toDouble() * active.width() / pixels.width
         return mapOf(
-            "torch" to torch,
-            "ambientBefore" to before,
-            "ambientAfter" to after,
-            "distanceCm" to lit?.let { distanceCm(it) },
+            "ambientBefore" to files.subList(0, 2),
+            "torch" to files.subList(2, 5),
+            "ambientAfter" to files.subList(5, SHOTS),
+            "raw" to (color != null),
+            "colorId" to color?.id,
+            "distanceCm" to distanceCm(lit),
             "distanceCalibrated" to (distanceCalibration(c) ==
                 CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_CALIBRATED),
-            "focalLengthMm" to lit?.get(CaptureResult.LENS_FOCAL_LENGTH)?.toDouble(),
+            "focalLengthMm" to lit.get(CaptureResult.LENS_FOCAL_LENGTH)?.toDouble(),
             "sensorLongSideMm" to sensorLong,
         )
     }
@@ -440,18 +505,13 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
         return if (diopters > 0f) 100.0 / diopters else null
     }
 
-    private fun still(torch: Boolean): Pair<String, TotalCaptureResult> {
+    private fun still(torch: Boolean): Shot {
         val images = reader!!
-        val saved = CompletableFuture<String>()
+        val saved = CompletableFuture<Image>()
         images.setOnImageAvailableListener({ source ->
             try {
-                source.acquireNextImage().use { image ->
-                    val buffer = image.planes[0].buffer
-                    val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
-                    val file = File.createTempFile("wound_", ".jpg", activity.cacheDir)
-                    file.writeBytes(bytes)
-                    if (!saved.complete(file.path)) file.delete()
-                }
+                val image = source.acquireNextImage()
+                if (!saved.complete(image)) image.close()
             } catch (e: Exception) {
                 saved.completeExceptionally(e)
             }
@@ -461,8 +521,20 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
         val request = device!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
             addTarget(images.surface)
             configure(torch, locked = true)
-            set(CaptureRequest.JPEG_ORIENTATION, orientation(info!!))
-            set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+            if (usingRaw) {
+                val maps = info!!.get(
+                    CameraCharacteristics.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES,
+                )
+                if (maps?.contains(CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON) == true) {
+                    set(
+                        CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
+                        CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON,
+                    )
+                }
+            } else {
+                set(CaptureRequest.JPEG_ORIENTATION, orientation(info!!))
+                set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+            }
         }.build()
         session!!.capture(request, object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(
@@ -481,11 +553,107 @@ class WoundCamera(private val activity: Activity, engine: FlutterEngine) :
                 completed.completeExceptionally(CameraError("camera", "拍照失敗"))
             }
         }, callbacks)
-        val result = await(completed, 5000)
-        return await(saved, 5000) to result
+        try {
+            val result = await(completed, 5000)
+            return Shot(await(saved, 5000), result)
+        } catch (e: Exception) {
+            if (!saved.cancel(true)) runCatching { saved.get().close() }
+            throw e
+        }
+    }
+
+    // ---- 存檔與 RAW 顯影 ----
+
+    private fun save(shot: Shot, color: RawColor?): String {
+        val plane = shot.image.planes[0]
+        if (color == null) {
+            val bytes = ByteArray(plane.buffer.remaining()).also { plane.buffer.get(it) }
+            return File.createTempFile("wound_", ".jpg", activity.cacheDir)
+                .apply { writeBytes(bytes) }.path
+        }
+        val frame = RawDeveloper.develop(
+            plane.buffer.order(ByteOrder.nativeOrder()).asShortBuffer(),
+            rawInfo(shot, color),
+            WORKING_LONG_SIDE,
+            orientation(info!!),
+        )
+        return File.createTempFile("wound_", ".hlin", activity.cacheDir)
+            .also { frame.writeTo(it) }.path
+    }
+
+    /** 感光元件數值轉成標準顏色的係數。[id] 不同的照片，顏色不能直接比較。 */
+    private class RawColor(val id: String, val gains: FloatArray, val transform: FloatArray)
+
+    /**
+     * 補光燈的顏色固定，所以整支手機都沿用同一組係數，不受每次自動白平衡影響。
+     * 做補光校正（[reset]）時重新取得。
+     */
+    private fun rawColor(result: CaptureResult, reset: Boolean): RawColor {
+        val store = activity.getSharedPreferences("raw_color", Context.MODE_PRIVATE)
+        // 換手機時設定可能一起搬過來，所以要記是哪一支手機。
+        val phone = "${Build.MANUFACTURER}/${Build.MODEL}"
+        val saved = store.getString(phone, null)?.split(';')
+        if (!reset && saved?.size == 3) {
+            fun floats(text: String) = text.split(',').map { it.toFloat() }.toFloatArray()
+            return RawColor(saved[0], floats(saved[1]), floats(saved[2]))
+        }
+        val gains: RggbChannelVector = result.get(CaptureResult.COLOR_CORRECTION_GAINS)
+            ?: throw CameraError("camera", "手機沒有回報白平衡資料")
+        val matrix: ColorSpaceTransform = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)
+            ?: throw CameraError("camera", "手機沒有回報色彩轉換資料")
+        val color = RawColor(
+            "raw-${System.currentTimeMillis()}",
+            floatArrayOf(gains.red, gains.greenEven, gains.greenOdd, gains.blue),
+            FloatArray(9) { matrix.getElement(it % 3, it / 3).toFloat() },
+        )
+        store.edit().putString(
+            phone,
+            listOf(
+                color.id, color.gains.joinToString(","), color.transform.joinToString(","),
+            ).joinToString(";"),
+        ).apply()
+        return color
+    }
+
+    private fun rawInfo(shot: Shot, color: RawColor): RawInfo {
+        val c = info!!
+        val image = shot.image
+        val area = c.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)
+            ?: c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)!!
+        // RAW 可能包含有效區外的遮光像素，要切掉。
+        val whole = area.right <= image.width && area.bottom <= image.height
+        val left = if (whole) (area.left + 1) / 2 * 2 else 0
+        val top = if (whole) (area.top + 1) / 2 * 2 else 0
+        val pattern = c.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)!!
+        val map = if (c.get(CameraCharacteristics.SENSOR_INFO_LENS_SHADING_APPLIED) == true) null
+        else shot.result.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)
+        return RawInfo(
+            left = left,
+            top = top,
+            width = ((if (whole) area.right else image.width) - left) / 2 * 2,
+            height = ((if (whole) area.bottom else image.height) - top) / 2 * 2,
+            rowStride = image.planes[0].rowStride / 2,
+            cfa = c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)!!,
+            black = shot.result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)
+                ?: FloatArray(4) { pattern.getOffsetForIndex(it % 2, it / 2).toFloat() },
+            white = (shot.result.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL)
+                ?: c.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL)!!).toFloat(),
+            whiteBalance = color.gains,
+            colorTransform = color.transform,
+            shading = map?.let { m -> FloatArray(m.gainFactorCount).also { m.copyGainFactors(it, 0) } },
+            shadingColumns = map?.columnCount ?: 0,
+            shadingRows = map?.rowCount ?: 0,
+        )
     }
 
     private companion object {
         const val PERMISSION_REQUEST = 4801
+
+        /** 無補光 2 張、補光 3 張、無補光 1 張。 */
+        const val SHOTS = 6
+        const val MAX_RAW_PIXELS = 20_000_000L
+
+        /** 跟 Dart 端的 ImagingParams.workingLongSide 一致。 */
+        const val WORKING_LONG_SIDE = 800
     }
 }

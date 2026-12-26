@@ -15,7 +15,7 @@ import '../models/healing_status.dart';
 /// 不會帶進新的紀錄表，但保留在資料庫裡不刪除。
 class AssessmentStore {
   static const fileName = 'wound_app.db';
-  static const version = 3;
+  static const version = 4;
 
   Future<Database>? _opening;
   late String _docsPath;
@@ -36,9 +36,11 @@ class AssessmentStore {
           )
         ''');
         await _addVersion3(db);
+        await _addVersion4(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 3) await _addVersion3(db);
+        if (oldVersion < 4) await _addVersion4(db);
       },
     );
   }
@@ -80,6 +82,10 @@ class AssessmentStore {
     ''');
   }
 
+  Future<void> _addVersion4(Database db) => db.execute(
+      "ALTER TABLE wound_profiles ADD COLUMN "
+      "baseline_color_id TEXT NOT NULL DEFAULT 'jpeg'");
+
   Future<List<WoundCase>> getCases() async {
     final db = await _database;
     final rows = await db.query('wound_profiles', orderBy: 'created_at DESC');
@@ -99,6 +105,7 @@ class AssessmentStore {
         'type': c.type?.name,
         'baseline_skin':
             skin == null ? null : jsonEncode([skin.r, skin.g, skin.b]),
+        'baseline_color_id': c.baselineColorId,
         'baseline_forced': c.baselineForced ? 1 : 0,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -183,6 +190,7 @@ class AssessmentStore {
           ? null
           : WoundType.values.byName(r['type'] as String),
       baselineSkin: rgb == null ? null : (r: rgb[0], g: rgb[1], b: rgb[2]),
+      baselineColorId: r['baseline_color_id'] as String,
       baselineForced: r['baseline_forced'] == 1,
     );
   }

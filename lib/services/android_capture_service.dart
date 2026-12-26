@@ -39,6 +39,10 @@ class CameraCapabilities {
 class AndroidCaptureService implements CaptureService {
   static const channel = MethodChannel('hera/camera');
 
+  /// 手機支援時拍 RAW，不支援會自動改拍 JPEG。
+  final bool raw;
+  AndroidCaptureService({this.raw = true});
+
   final _distance = ValueNotifier<double?>(null);
   ({int id, double aspect})? _texture;
 
@@ -53,7 +57,7 @@ class AndroidCaptureService implements CaptureService {
       }
     });
     final r = await _guard(
-        () => channel.invokeMapMethod<String, Object?>('open'));
+        () => channel.invokeMapMethod<String, Object?>('open', {'raw': raw}));
     _texture = (
       id: r!['textureId']! as int,
       aspect: (r['width']! as int) / (r['height']! as int),
@@ -73,8 +77,9 @@ class AndroidCaptureService implements CaptureService {
   }
 
   @override
-  Future<CaptureShots> capture() async => parseShots((await _guard(
-      () => channel.invokeMapMethod<String, Object?>('capture')))!);
+  Future<CaptureShots> capture({bool resetColor = false}) async =>
+      parseShots((await _guard(() => channel.invokeMapMethod<String, Object?>(
+          'capture', {'resetColor': resetColor})))!);
 
   @override
   Future<void> close() async {
@@ -91,6 +96,8 @@ class AndroidCaptureService implements CaptureService {
       torch: paths('torch'),
       ambientBefore: paths('ambientBefore'),
       ambientAfter: paths('ambientAfter'),
+      raw: r['raw'] == true,
+      colorId: r['colorId'] as String? ?? CaptureShots.jpegColor,
       geometry: distance == null || focal == null || sensor == null
           ? null
           : CameraGeometry(
