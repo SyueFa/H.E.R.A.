@@ -3,10 +3,26 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../imaging/pixel_mask.dart';
+import '../services/sam_segmenter.dart';
 
-enum _Tool { add, erase, move }
+enum _Tool {
+  isWound('是傷口', Icons.add_circle_outline),
+  notWound('不是', Icons.remove_circle_outline),
+  add('補上', Icons.brush),
+  erase('擦除', Icons.auto_fix_normal),
+  move('縮放', Icons.zoom_in);
 
-/// 確認並修正傷口範圍。回傳修正後的遮罩。
+  final String label;
+  final IconData icon;
+  const _Tool(this.label, this.icon);
+
+  bool get isTap => this == isWound || this == notWound;
+}
+
+/// 修正結果。提示點留著給之後調整門檻與模型用。
+typedef MaskEditResult = ({PixelMask mask, List<SamPoint> points});
+
+/// 確認並修正傷口範圍，回傳 [MaskEditResult]。
 class MaskEditScreen extends StatefulWidget {
   final Uint8List photo;
   final PixelMask automatic;
@@ -17,12 +33,20 @@ class MaskEditScreen extends StatefulWidget {
   /// 自動找不到邊界時顯示的提醒。
   final String? notice;
 
+  /// 另一種方法的結果，讓使用者可以切換。
+  final PixelMask? alternative;
+
+  /// 依提示點重新切割。沒有 SAM 時是 null，只能用筆刷修正。
+  final Future<PixelMask> Function(List<SamPoint> points)? refine;
+
   const MaskEditScreen({
     super.key,
     required this.photo,
     required this.automatic,
     this.previous,
     this.notice,
+    this.alternative,
+    this.refine,
   });
 
   @override
@@ -33,11 +57,17 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
   static const _maxUndo = 20;
 
   late PixelMask _mask = widget.automatic.copy();
-  final List<PixelMask> _undo = [];
+  final List<({PixelMask mask, PixelMask model, List<SamPoint> points})> _undo =
+      [];
+
+  /// SAM 最近一次的輸出，用來分辨哪些像素是這次提示才改變的。
+  late PixelMask _model = widget.automatic;
+  List<SamPoint> _points = const [];
+  bool _refining = false;
   ui.Image? _overlay;
   ui.Image? _previousOverlay;
   bool _showPrevious = false;
-  _Tool _tool = _Tool.add;
+  late _Tool _tool = widget.refine == null ? _Tool.add : _Tool.isWound;
   double _brush = 12;
   Offset? _last;
   bool _rendering = false, _dirty = false;
@@ -109,9 +139,41 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
     return image;
   }
 
-  void _begin(Offset at) {
-    _undo.add(_mask.copy());
+  void _remember() {
+    _undo.add((mask: _mask.copy(), model: _model, points: _points));
     if (_undo.length > _maxUndo) _undo.removeAt(0);
+  }
+
+  Future<void> _tapPoint(Offset at) async {
+    if (_refining) return;
+    final points = [
+      ..._points,
+      (x: at.dx, y: at.dy, isWound: _tool == _Tool.isWound),
+    ];
+    setState(() => _refining = true);
+    try {
+      final next = await widget.refine!(points);
+      if (!mounted) return;
+      _remember();
+      // 只套用這次改變的部分，保留使用者先前用筆刷修過的地方。
+      for (var i = 0; i < next.data.length; i++) {
+        if (next.data[i] != _model.data[i]) _mask.data[i] = next.data[i];
+      }
+      _model = next;
+      _points = points;
+      _refresh();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('重新切割失敗，請改用筆刷修正')));
+      }
+    } finally {
+      if (mounted) setState(() => _refining = false);
+    }
+  }
+
+  void _begin(Offset at) {
+    _remember();
     _last = at;
     _stroke(at);
   }
@@ -140,9 +202,23 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
     }
   }
 
-  void _restore(PixelMask mask) {
-    _mask = mask;
-    setState(() {});
+  void _undoLast() {
+    final last = _undo.removeLast();
+    setState(() {
+      _mask = last.mask;
+      _model = last.model;
+      _points = last.points;
+    });
+    _refresh();
+  }
+
+  void _replaceWith(PixelMask mask) {
+    _remember();
+    setState(() {
+      _mask = mask.copy();
+      _model = widget.automatic;
+      _points = const [];
+    });
     _refresh();
   }
 
@@ -156,16 +232,13 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
         actions: [
           IconButton(
             tooltip: '復原',
-            onPressed:
-                _undo.isEmpty ? null : () => _restore(_undo.removeLast()),
+            onPressed: _undo.isEmpty || _refining ? null : _undoLast,
             icon: const Icon(Icons.undo),
           ),
           IconButton(
             tooltip: '恢復自動結果',
-            onPressed: () {
-              _undo.add(_mask);
-              _restore(widget.automatic.copy());
-            },
+            onPressed:
+                _refining ? null : () => _replaceWith(widget.automatic),
             icon: const Icon(Icons.restart_alt),
           ),
         ],
@@ -176,7 +249,10 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
             Padding(
               padding: const EdgeInsets.all(12),
               child: Text(
-                widget.notice ?? '藍色是傷口範圍。有錯的話，用筆刷補上或擦掉。',
+                widget.notice ??
+                    (widget.refine == null
+                        ? '藍色是傷口範圍。有錯的話，用筆刷補上或擦掉。'
+                        : '藍色是傷口範圍。有錯的話，點一下漏掉或多出來的地方。'),
                 textAlign: TextAlign.center,
               ),
             ),
@@ -204,8 +280,15 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
                         if (moving) return canvas;
                         return GestureDetector(
                           key: const Key('mask-canvas'),
-                          onPanDown: (d) => _begin(d.localPosition / scale),
-                          onPanUpdate: (d) => _stroke(d.localPosition / scale),
+                          onTapUp: _tool.isTap
+                              ? (d) => _tapPoint(d.localPosition / scale)
+                              : null,
+                          onPanDown: _tool.isTap || _refining
+                              ? null
+                              : (d) => _begin(d.localPosition / scale),
+                          onPanUpdate: _tool.isTap || _refining
+                              ? null
+                              : (d) => _stroke(d.localPosition / scale),
                           onPanEnd: (_) => setState(() => _last = null),
                           onPanCancel: () => setState(() => _last = null),
                           child: canvas,
@@ -216,23 +299,28 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
                 ),
               ),
             ),
-            SegmentedButton<_Tool>(
-              segments: const [
-                ButtonSegment(
-                    value: _Tool.add,
-                    icon: Icon(Icons.brush),
-                    label: Text('補上')),
-                ButtonSegment(
-                    value: _Tool.erase,
-                    icon: Icon(Icons.auto_fix_normal),
-                    label: Text('擦除')),
-                ButtonSegment(
-                    value: _Tool.move,
-                    icon: Icon(Icons.zoom_in),
-                    label: Text('縮放')),
+            if (_refining) const LinearProgressIndicator(),
+            Wrap(
+              spacing: 6,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final t in _Tool.values)
+                  if (!t.isTap || widget.refine != null)
+                    ChoiceChip(
+                      avatar: Icon(t.icon, size: 18),
+                      showCheckmark: false,
+                      label: Text(t.label),
+                      selected: _tool == t,
+                      onSelected: (_) => setState(() => _tool = t),
+                    ),
+                if (widget.alternative != null)
+                  ActionChip(
+                    label: const Text('改用顏色判斷的結果'),
+                    onPressed: _refining
+                        ? null
+                        : () => _replaceWith(widget.alternative!),
+                  ),
               ],
-              selected: {_tool},
-              onSelectionChanged: (s) => setState(() => _tool = s.single),
             ),
             Row(
               children: [
@@ -258,9 +346,10 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
             Padding(
               padding: const EdgeInsets.all(12),
               child: FilledButton(
-                onPressed: _mask.count == 0
+                onPressed: _mask.count == 0 || _refining
                     ? null
-                    : () => Navigator.pop(context, _mask),
+                    : () => Navigator.pop<MaskEditResult>(
+                        context, (mask: _mask, points: _points)),
                 child: const Text('範圍正確，下一步'),
               ),
             ),

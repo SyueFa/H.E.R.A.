@@ -126,7 +126,7 @@ NormalizedWound normalizeBySkin(
     }
   }
   final r = max(1, min(wound.box.width, wound.box.height) ~/ 100);
-  final mask = raw.open(r).close(r * 2).fillHoles().largestComponent();
+  final mask = raw.open(r).close(r * 2).fillHoles().keepLargeParts(ImagingParams.minPartRatio);
   if (mask.count == 0) throw const RetakeException(RetakeReason.noWound);
   return (mask: mask, threshold: threshold);
 }

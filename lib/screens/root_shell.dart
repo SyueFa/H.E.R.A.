@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
 import '../services/assessment_store.dart';
+import '../services/sam_segmenter.dart';
 import '../services/wound_detector.dart';
 import 'follow_up_flow.dart';
 import 'home_screen.dart';
@@ -18,12 +19,15 @@ class RootShell extends StatefulWidget {
 class _RootShellState extends State<RootShell> {
   final _store = AssessmentStore();
   final _detector = WoundDetector();
-  late final _flow = FollowUpFlow(store: _store, detector: _detector);
+  final _sam = SamSegmenter();
+  late final _flow =
+      FollowUpFlow(store: _store, detector: _detector, sam: _sam);
   int _tabIndex = 0;
 
   @override
   void dispose() {
     _detector.dispose();
+    _sam.dispose();
     super.dispose();
   }
 

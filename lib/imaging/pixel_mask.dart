@@ -138,10 +138,12 @@ class PixelMask {
     return out;
   }
 
-  /// 只留下面積最大的連通區塊（上下左右相鄰）。
-  PixelMask largestComponent() {
+  /// 去掉零碎的區塊，只留下面積達到最大區塊 [ratio] 倍的（上下左右相鄰
+  /// 算同一塊）。傷口可能分成好幾塊，不能只留最大的。
+  PixelMask keepLargeParts(double ratio) {
     final seen = Uint8List(data.length);
-    var best = <int>[];
+    final parts = <List<int>>[];
+    var largest = 0;
     for (var start = 0; start < data.length; start++) {
       if (data[start] == 0 || seen[start] != 0) continue;
       final region = <int>[start], stack = <int>[start];
@@ -153,11 +155,15 @@ class PixelMask {
           region.add(i);
         }
       });
-      if (region.length > best.length) best = region;
+      parts.add(region);
+      if (region.length > largest) largest = region.length;
     }
     final out = PixelMask(width, height);
-    for (final i in best) {
-      out.data[i] = 1;
+    for (final part in parts) {
+      if (part.length < largest * ratio) continue;
+      for (final i in part) {
+        out.data[i] = 1;
+      }
     }
     return out;
   }
