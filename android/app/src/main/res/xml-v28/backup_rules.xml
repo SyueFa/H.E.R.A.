@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 9 到 11：只有手機對手機直接轉移時才帶走資料，不備份到雲端。
+     app_flutter 是 Flutter 的文件目錄，資料庫與傷口照片都在裡面。 -->
+<full-backup-content>
+    <include domain="root" path="app_flutter" requireFlags="deviceToDeviceTransfer" />
+    <include domain="sharedpref" path="." requireFlags="deviceToDeviceTransfer" />
+</full-backup-content>
