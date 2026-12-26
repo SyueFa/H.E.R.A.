@@ -29,6 +29,11 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: 資料工具測試
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy pillow
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s tools
 
   android:
     name: 編譯 Android
