@@ -1,0 +1,104 @@
+import '../imaging/area_estimation.dart';
+import '../imaging/color_math.dart';
+import '../imaging/tissue_analysis.dart';
+import 'questionnaire.dart';
+import 'wound_record.dart';
+
+/// 傷口檔案的完整資料。
+class WoundCase {
+  final String id;
+  final String label;
+  final DateTime createdAt;
+
+  /// 舊檔案沒有受傷日期與類型，畫面會要求補填。
+  final DateTime? injuredOn;
+  final WoundType? type;
+
+  /// 健康皮膚的基準膚色（線性 RGB）。還沒拍基準照時是 null。
+  final Rgb? baselineSkin;
+
+  /// 使用者略過顏色檢查，自行確認是皮膚。
+  final bool baselineForced;
+
+  const WoundCase({
+    required this.id,
+    required this.label,
+    required this.createdAt,
+    this.injuredOn,
+    this.type,
+    this.baselineSkin,
+    this.baselineForced = false,
+  });
+
+  bool get isReady =>
+      injuredOn != null && type != null && baselineSkin != null;
+
+  WoundCase copyWith({
+    DateTime? injuredOn,
+    WoundType? type,
+    Rgb? baselineSkin,
+    bool? baselineForced,
+  }) =>
+      WoundCase(
+        id: id,
+        label: label,
+        createdAt: createdAt,
+        injuredOn: injuredOn ?? this.injuredOn,
+        type: type ?? this.type,
+        baselineSkin: baselineSkin ?? this.baselineSkin,
+        baselineForced: baselineForced ?? this.baselineForced,
+      );
+}
+
+/// 判讀結果可信度的提醒，會跟燈號一起顯示。
+enum Caveat {
+  approximateColor('手機照片的顏色經過自動處理，只能近似'),
+  noFlatField('還沒做補光校正，畫面邊緣的顏色可能偏暗'),
+  forcedBaseline('基準膚色由使用者自行確認，沒有通過自動檢查'),
+  noRealArea('沒有距離資料，面積只能跟同樣距離拍的照片比較'),
+  uncalibratedDistance('這支手機的距離沒有校正過，面積可能有誤差'),
+  surroundingSkinChanged('傷口周圍的膚色跟基準照差很多，請留意是否紅腫');
+
+  final String message;
+  const Caveat(this.message);
+}
+
+/// 一次追蹤的量測值。
+class Measurement {
+  final DateTime capturedAt;
+  final AreaEstimate area;
+  final Map<TissueClass, double> tissue;
+
+  const Measurement({
+    required this.capturedAt,
+    required this.area,
+    required this.tissue,
+  });
+
+  double ratio(TissueClass c) => tissue[c] ?? 0;
+}
+
+/// 存進資料庫的一次追蹤。
+class Assessment {
+  final String id;
+  final String caseId;
+  final Measurement measurement;
+  final Set<WarningSymptom> symptoms;
+  final Set<Caveat> caveats;
+  final HealingStatus status;
+  final List<String> reasons;
+  final String photoPath;
+  final String? maskPath;
+
+  const Assessment({
+    required this.id,
+    required this.caseId,
+    required this.measurement,
+    required this.symptoms,
+    required this.caveats,
+    required this.status,
+    required this.reasons,
+    required this.photoPath,
+    this.maskPath,
+  });
+}
