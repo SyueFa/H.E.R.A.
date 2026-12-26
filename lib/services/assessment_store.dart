@@ -7,7 +7,7 @@ import '../imaging/area_estimation.dart';
 import '../imaging/tissue_analysis.dart';
 import '../models/assessment.dart';
 import '../models/questionnaire.dart';
-import '../models/wound_record.dart';
+import '../models/healing_status.dart';
 
 /// 傷口檔案與追蹤紀錄的本機資料庫。
 ///

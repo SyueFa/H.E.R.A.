@@ -2,7 +2,7 @@ import '../imaging/area_estimation.dart';
 import '../imaging/tissue_analysis.dart';
 import '../models/assessment.dart';
 import '../models/questionnaire.dart';
-import '../models/wound_record.dart';
+import '../models/healing_status.dart';
 
 typedef Verdict = ({HealingStatus status, List<String> reasons});
 

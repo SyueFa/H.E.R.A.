@@ -1,0 +1,226 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'package:camera/camera.dart';
+import 'package:flutter/material.dart';
+import '../imaging/torch_capture.dart';
+import '../models/app_theme.dart';
+import '../services/capture_service.dart';
+import '../services/photo_storage_service.dart';
+import '../services/wound_pipeline.dart';
+
+/// 拍攝畫面。連拍並處理完後，交給 [onCaptured] 做後續檢查：
+/// 丟出 [RetakeException] 會留在這個畫面請使用者重拍，成功則回傳其結果。
+class CaptureScreen<T> extends StatefulWidget {
+  final String title;
+  final String hint;
+  final bool showCenterFrame;
+  final Float32List? flatField;
+  final Future<T> Function(ProcessedCapture capture, {required bool force})
+      onCaptured;
+
+  /// 使用者可以自行略過的原因，連續失敗兩次後才會出現略過按鈕。
+  final Set<RetakeReason> skippable;
+
+  const CaptureScreen({
+    super.key,
+    required this.title,
+    required this.hint,
+    required this.onCaptured,
+    this.showCenterFrame = false,
+    this.flatField,
+    this.skippable = const {},
+  });
+
+  @override
+  State<CaptureScreen<T>> createState() => _CaptureScreenState<T>();
+}
+
+class _CaptureScreenState<T> extends State<CaptureScreen<T>>
+    with WidgetsBindingObserver {
+  final _camera = CaptureService();
+  final _photos = PhotoStorageService();
+  static const _pipeline = WoundPipeline();
+
+  Future<void> _cameraTask = Future.value();
+  bool _ready = false;
+  bool _busy = false;
+  String? _error;
+  String? _message;
+  int _skippableFailures = 0;
+  ProcessedCapture? _lastSkippable;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _open();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _queue(_camera.close);
+    super.dispose();
+  }
+
+  /// 開關相機依序執行，避免切換 App 時同時開關。
+  Future<void> _queue(Future<void> Function() task) =>
+      _cameraTask = _cameraTask.then((_) => task()).catchError((_) {});
+
+  void _open() => _queue(() async {
+        if (!mounted) return;
+        try {
+          await _camera.open();
+          if (mounted) setState(() => (_ready, _error) = (true, null));
+        } on CameraException catch (e) {
+          final denied = e.code.startsWith('CameraAccess');
+          if (mounted) {
+            setState(() => _error = denied
+                ? '需要相機權限才能拍照，請到系統設定開啟。'
+                : '相機無法開啟：${e.description ?? e.code}');
+          }
+        }
+      });
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      if (_ready) setState(() => _ready = false);
+      _queue(_camera.close);
+    } else if (state == AppLifecycleState.resumed && !_ready) {
+      _open();
+    }
+  }
+
+  Future<void> _shoot() async {
+    setState(() {
+      _busy = true;
+      _message = null;
+      _lastSkippable = null;
+    });
+    CaptureShots? shots;
+    try {
+      shots = await _camera.capture();
+      final capture = await _pipeline.process(shots, widget.flatField);
+      await _finish(capture, force: false);
+    } on RetakeException catch (e) {
+      _show(e.reason.message);
+    } catch (e) {
+      _show('拍攝失敗，請再試一次（$e）');
+    } finally {
+      if (shots != null) unawaited(_photos.deleteTemporary(shots.all));
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _finish(ProcessedCapture capture, {required bool force}) async {
+    try {
+      final result = await widget.onCaptured(capture, force: force);
+      if (mounted) Navigator.pop(context, result);
+    } on RetakeException catch (e) {
+      if (!widget.skippable.contains(e.reason)) rethrow;
+      _skippableFailures++;
+      if (_skippableFailures >= 2) _lastSkippable = capture;
+      rethrow;
+    }
+  }
+
+  Future<void> _skipCheck() async {
+    final capture = _lastSkippable!;
+    setState(() => _busy = true);
+    try {
+      await _finish(capture, force: true);
+    } on RetakeException catch (e) {
+      _show(e.reason.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _show(String message) {
+    if (mounted) setState(() => _message = message);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _camera.controller;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(title: Text(widget.title)),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(widget.hint,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, height: 1.5)),
+            ),
+            Expanded(
+              child: Center(
+                child: _error != null
+                    ? Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(_error!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.white)),
+                      )
+                    : !_ready || controller == null
+                        ? const CircularProgressIndicator()
+                        : CameraPreview(
+                            controller,
+                            child: widget.showCenterFrame
+                                ? const _CenterFrame()
+                                : null,
+                          ),
+              ),
+            ),
+            if (_message != null)
+              Container(
+                width: double.infinity,
+                color: AppTheme.warnBg,
+                padding: const EdgeInsets.all(12),
+                child: Text(_message!, textAlign: TextAlign.center),
+              ),
+            if (_lastSkippable != null && !_busy)
+              TextButton(
+                onPressed: _skipCheck,
+                child: const Text('這就是我的皮膚，繼續',
+                    style: TextStyle(color: Colors.white)),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: FilledButton.icon(
+                onPressed: _ready && !_busy ? _shoot : null,
+                icon: _busy
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.camera),
+                label: Text(_busy ? '拍攝與處理中，請拿穩…' : '拍照'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CenterFrame extends StatelessWidget {
+  const _CenterFrame();
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, size) => Center(
+          child: Container(
+            width: size.biggest.shortestSide * WoundPipeline.skinFrameRatio,
+            height: size.biggest.shortestSide * WoundPipeline.skinFrameRatio,
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.tealAccent, width: 3),
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        ),
+      );
+}

@@ -3,7 +3,7 @@ import 'package:hera/imaging/area_estimation.dart';
 import 'package:hera/imaging/tissue_analysis.dart';
 import 'package:hera/models/assessment.dart';
 import 'package:hera/models/questionnaire.dart';
-import 'package:hera/models/wound_record.dart';
+import 'package:hera/models/healing_status.dart';
 import 'package:hera/services/healing_assessor.dart';
 
 final injury = DateTime(2026, 1, 1, 22);

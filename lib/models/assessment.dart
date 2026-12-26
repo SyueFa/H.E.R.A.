@@ -2,7 +2,7 @@ import '../imaging/area_estimation.dart';
 import '../imaging/color_math.dart';
 import '../imaging/tissue_analysis.dart';
 import 'questionnaire.dart';
-import 'wound_record.dart';
+import 'healing_status.dart';
 
 /// 傷口檔案的完整資料。
 class WoundCase {
