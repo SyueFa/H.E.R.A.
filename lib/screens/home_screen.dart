@@ -20,6 +20,8 @@ class _HomeScreenState extends State<HomeScreen> {
   // 每個檔案最新一筆紀錄的燈號，從資料庫真實讀取；
   // 還沒拍過任何照片的檔案不會出現在這個 map 裡，畫面上就不顯示燈號 chip。
   final Map<String, HealingStatus> _latestStatus = {};
+  // 最新一筆是示範資料的檔案，燈號旁要標示，避免被當成真實判讀。
+  final Set<String> _latestIsDemo = {};
   bool _loading = true;
 
   @override
@@ -31,9 +33,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _loadProfiles() async {
     final profiles = await widget.storage.getProfiles();
     final statusMap = <String, HealingStatus>{};
+    final demoIds = <String>{};
     for (final profile in profiles) {
       final latest = await widget.storage.getLatestRecord(profile.id);
       if (latest != null) statusMap[profile.id] = latest.status;
+      if (latest != null && latest.isDemo) demoIds.add(profile.id);
     }
     if (!mounted) return;
     setState(() {
@@ -41,6 +45,9 @@ class _HomeScreenState extends State<HomeScreen> {
       _latestStatus
         ..clear()
         ..addAll(statusMap);
+      _latestIsDemo
+        ..clear()
+        ..addAll(demoIds);
       _loading = false;
     });
   }
@@ -154,7 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   borderRadius: BorderRadius.circular(100),
                                 ),
                                 child: Text(
-                                  '${style.emoji} ${style.label}',
+                                  '${style.emoji} ${style.label}${_latestIsDemo.contains(profile.id) ? '・示範' : ''}',
                                   style: AppTheme.mono(fontSize: 10.5, fontWeight: FontWeight.w700, color: style.color),
                                 ),
                               ),

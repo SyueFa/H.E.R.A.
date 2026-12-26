@@ -21,7 +21,7 @@ class SqliteStorageService implements StorageService {
     final path = p.join(dir.path, 'wound_app.db');
     _db = await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE wound_profiles (
@@ -41,9 +41,18 @@ class SqliteStorageService implements StorageService {
             tissue_json TEXT NOT NULL,
             status TEXT NOT NULL,
             infection_safety_net_triggered INTEGER NOT NULL,
+            is_demo INTEGER NOT NULL,
             FOREIGN KEY (wound_profile_id) REFERENCES wound_profiles (id)
           )
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          // 版本 1 的 App 從來沒有接上真實模型，既有紀錄全部是示範資料。
+          await db.execute(
+            'ALTER TABLE wound_records ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 1',
+          );
+        }
       },
     );
     return _db!;
@@ -122,6 +131,7 @@ class SqliteStorageService implements StorageService {
       }),
       'status': record.status.name,
       'infection_safety_net_triggered': record.infectionSafetyNetTriggered ? 1 : 0,
+      'is_demo': record.isDemo ? 1 : 0,
     });
   }
 
@@ -153,6 +163,7 @@ class SqliteStorageService implements StorageService {
       ),
       status: HealingStatus.values.byName(r['status'] as String),
       infectionSafetyNetTriggered: (r['infection_safety_net_triggered'] as int) == 1,
+      isDemo: (r['is_demo'] as int) == 1,
     );
   }
 }
