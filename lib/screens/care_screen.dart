@@ -3,6 +3,7 @@ import '../models/assessment.dart';
 import '../services/assessment_store.dart';
 import '../services/reminder_service.dart';
 import '../services/user_settings_service.dart';
+import 'visit_reminder_tile.dart';
 
 String formatMinutes(int minutes) =>
     '${'${minutes ~/ 60}'.padLeft(2, '0')}:${'${minutes % 60}'.padLeft(2, '0')}';
@@ -59,7 +60,7 @@ class _CareScreenState extends State<CareScreen> {
     if (!allowed) {
       _notify('手機沒有允許通知，請到系統設定開啟，否則不會提醒。');
     } else if (!on) {
-      _notify('「我的」頁面的擦藥提醒通知目前是關閉的，不會提醒。');
+      _notify('「我的」頁面的提醒通知目前是關閉的，不會提醒。');
     }
   }
 
@@ -94,7 +95,7 @@ class _CareScreenState extends State<CareScreen> {
   Widget build(BuildContext context) {
     final times = _times;
     return Scaffold(
-      appBar: AppBar(title: Text('${widget.wound.label} — 擦藥')),
+      appBar: AppBar(title: Text('${widget.wound.label} — 提醒與擦藥')),
       body: times == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -125,6 +126,12 @@ class _CareScreenState extends State<CareScreen> {
                   onPressed: _done,
                   icon: const Icon(Icons.check),
                   label: const Text('我剛擦完藥了'),
+                ),
+                const SizedBox(height: 24),
+                VisitReminderTile(
+                  caseId: widget.wound.id,
+                  store: widget.store,
+                  reminders: widget.reminders,
                 ),
                 const SizedBox(height: 24),
                 const Text('擦藥紀錄',

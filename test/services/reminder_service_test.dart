@@ -14,6 +14,12 @@ void main() {
         [(540, '左膝、右手'), (1260, '左膝')]);
   });
 
+  test('就醫與擦藥提醒的通知編號不會重複', () {
+    const last = 24 * 60 - 1;
+    expect(ReminderKind.care.idOffset + last,
+        lessThan(ReminderKind.visit.idOffset));
+  });
+
   test('今天的時間過了就排到明天，跨月與日光節約也正確', () {
     tz.initializeTimeZones();
     final taipei = tz.getLocation('Asia/Taipei');

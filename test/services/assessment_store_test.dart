@@ -103,6 +103,15 @@ void main() {
       (caseId: 'b', label: '傷口b', minutes: 540),
     ]);
 
+    // 就醫提醒跟擦藥提醒分開，每個傷口最多一個。
+    await store.saveVisitReminder('a', 600);
+    await store.saveVisitReminder('a', 660);
+    expect(await store.getVisitReminders(),
+        [(caseId: 'a', label: '傷口a', minutes: 660)]);
+    expect(await store.getReminders(), hasLength(2));
+    await store.saveVisitReminder('a', null);
+    expect(await store.getVisitReminders(), isEmpty);
+
     final first = DateTime(2026, 1, 3, 9), second = DateTime(2026, 1, 3, 21);
     await store.addCareLog('a', first);
     await store.addCareLog('a', second);
@@ -139,7 +148,9 @@ void main() {
         photoPath: p.join(photos.path, '$id.jpg'),
       ));
     }
+    await store.saveVisitReminder('case1', 540);
     await store.deleteCase('case1');
+    expect(await store.getVisitReminders(), isEmpty);
     expect((await store.getCases()).single.id, 'case12');
     expect(await store.getAssessments('case1'), isEmpty);
     expect(await store.getAssessments('case12'), hasLength(1));

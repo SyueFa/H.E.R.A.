@@ -23,7 +23,8 @@ class _RootShellState extends State<RootShell> {
   final _detector = WoundDetector();
   final _sam = SamSegmenter();
   late final _flow =
-      FollowUpFlow(store: _store, detector: _detector, sam: _sam);
+      FollowUpFlow(
+          store: _store, detector: _detector, sam: _sam, reminders: _reminders);
   late final _reminders = ReminderService(_store);
   int _tabIndex = 0;
 

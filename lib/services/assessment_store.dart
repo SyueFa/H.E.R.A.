@@ -12,7 +12,7 @@ import '../models/camera_settings.dart';
 import '../models/questionnaire.dart';
 import '../models/healing_status.dart';
 
-/// 每天的擦藥提醒，[minutes] 是從午夜起算的分鐘數。
+/// 每天的提醒，[minutes] 是從午夜起算的分鐘數。
 typedef Reminder = ({String caseId, String label, int minutes});
 
 /// 傷口檔案與追蹤紀錄的本機資料庫。
@@ -21,7 +21,7 @@ typedef Reminder = ({String caseId, String label, int minutes});
 /// 不會帶進新的紀錄表，但保留在資料庫裡不刪除。
 class AssessmentStore {
   static const fileName = 'wound_app.db';
-  static const version = 8;
+  static const version = 9;
 
   Future<Database>? _opening;
   late String _docsPath;
@@ -47,6 +47,7 @@ class AssessmentStore {
         await _addVersion6(db);
         await _addVersion7(db);
         await _addVersion8(db);
+        await _addVersion9(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 3) await _addVersion3(db);
@@ -55,6 +56,7 @@ class AssessmentStore {
         if (oldVersion < 6) await _addVersion6(db);
         if (oldVersion < 7) await _addVersion7(db);
         if (oldVersion < 8) await _addVersion8(db);
+        if (oldVersion < 9) await _addVersion9(db);
       },
     );
   }
@@ -126,6 +128,13 @@ class AssessmentStore {
   Future<void> _addVersion8(Database db) =>
       db.execute('ALTER TABLE wound_profiles ADD COLUMN baseline_camera TEXT');
 
+  Future<void> _addVersion9(Database db) => db.execute('''
+        CREATE TABLE visit_reminders (
+          case_id TEXT PRIMARY KEY,
+          minutes INTEGER NOT NULL
+        )
+      ''');
+
   Future<List<WoundCase>> getCases() async {
     final db = await _database;
     final rows = await db.query('wound_profiles', orderBy: 'created_at DESC');
@@ -192,11 +201,32 @@ class AssessmentStore {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<List<Reminder>> getReminders() async {
+  /// 擦藥提醒。
+  Future<List<Reminder>> getReminders() => _reminders('care_reminders');
+
+  /// 看醫生的提醒。
+  Future<List<Reminder>> getVisitReminders() => _reminders('visit_reminders');
+
+  /// [minutes] 是 null 時取消提醒。
+  Future<void> saveVisitReminder(String caseId, int? minutes) async {
+    final db = await _database;
+    if (minutes == null) {
+      await db.delete('visit_reminders',
+          where: 'case_id = ?', whereArgs: [caseId]);
+    } else {
+      await db.insert(
+        'visit_reminders',
+        {'case_id': caseId, 'minutes': minutes},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+  }
+
+  Future<List<Reminder>> _reminders(String table) async {
     final db = await _database;
     final rows = await db.rawQuery('''
       SELECT r.case_id, p.label, r.minutes
-      FROM care_reminders r JOIN wound_profiles p ON p.id = r.case_id
+      FROM $table r JOIN wound_profiles p ON p.id = r.case_id
       ORDER BY r.minutes, p.created_at
     ''');
     return [
@@ -246,7 +276,9 @@ class AssessmentStore {
     final db = await _database;
     final records = await getAssessments(caseId);
     await db.transaction((txn) async {
-      for (final table in ['assessments', 'care_reminders', 'care_log']) {
+      for (final table in [
+        'assessments', 'care_reminders', 'care_log', 'visit_reminders',
+      ]) {
         await txn.delete(table, where: 'case_id = ?', whereArgs: [caseId]);
       }
       await txn.delete('wound_profiles', where: 'id = ?', whereArgs: [caseId]);

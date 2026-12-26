@@ -8,7 +8,18 @@ import 'user_settings_service.dart';
 
 typedef ReminderNotice = ({int minutes, List<String> labels});
 
-/// 每天固定時間的擦藥提醒，全部是手機本機排程的通知。
+enum ReminderKind {
+  care(0, '該擦藥了', '擦藥提醒', '每天固定時間提醒擦藥'),
+  visit(24 * 60, '記得去看醫生', '就醫提醒', '看過醫生之前，每天提醒一次');
+
+  /// 通知編號是這個數字加上一天中的第幾分鐘，兩種提醒才不會互相蓋掉。
+  final int idOffset;
+  final String title, channel, description;
+  const ReminderKind(
+      this.idOffset, this.title, this.channel, this.description);
+}
+
+/// 每天固定時間的擦藥與就醫提醒，全部是手機本機排程的通知。
 class ReminderService {
   /// iOS 最多保留 64 個排程，預留一些空間。
   static const maxNotices = 60;
@@ -55,28 +66,34 @@ class ReminderService {
     await _start();
     await _plugin.cancelAll();
     if (!await _settings.getNotificationsEnabled()) return;
-    final notices = groupByTime(await store.getReminders());
+    final visits = groupByTime(await store.getVisitReminders());
+    final care = groupByTime(await store.getReminders());
+    // 就醫提醒比較重要，數量超過上限時優先保留。
+    final notices = [
+      for (final n in visits) (kind: ReminderKind.visit, notice: n),
+      for (final n in care) (kind: ReminderKind.care, notice: n),
+    ];
     if (notices.isEmpty) return;
     final zone = await FlutterTimezone.getLocalTimezone();
     final location = tz.getLocation(zone.identifier);
     final now = tz.TZDateTime.now(location);
-    for (final n in notices.take(maxNotices)) {
+    for (final (:kind, notice: n) in notices.take(maxNotices)) {
       await _plugin.zonedSchedule(
-        n.minutes,
-        '該擦藥了',
+        kind.idOffset + n.minutes,
+        kind.title,
         n.labels.join('、'),
         nextTime(now, n.minutes),
-        const NotificationDetails(
+        NotificationDetails(
           android: AndroidNotificationDetails(
-            'care',
-            '擦藥提醒',
-            channelDescription: '每天固定時間提醒擦藥',
+            kind.name,
+            kind.channel,
+            channelDescription: kind.description,
             importance: Importance.high,
             priority: Priority.high,
             // 鎖定畫面不顯示傷口名稱。
             visibility: NotificationVisibility.private,
           ),
-          iOS: DarwinNotificationDetails(),
+          iOS: const DarwinNotificationDetails(),
         ),
         // 不需要精準鬧鐘權限，可能晚幾分鐘。
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
