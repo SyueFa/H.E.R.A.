@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import '../body/body_location.dart';
 import '../models/app_theme.dart';
 import '../models/assessment.dart';
 import '../models/questionnaire.dart';
 import '../services/assessment_store.dart';
+import 'body_screens.dart';
 
 /// 建立傷口檔案：基本資料＋急症檢查。也用來補填舊檔案缺少的資料。
 class CaseFormScreen extends StatefulWidget {
@@ -19,6 +21,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   late final _label = TextEditingController(text: widget.existing?.label);
   late DateTime? _injuredOn = widget.existing?.injuredOn;
   late WoundType? _type = widget.existing?.type;
+  late BodyLocation? _location = widget.existing?.location;
   final Set<EmergencySign> _signs = {};
   bool _noneOfAbove = false;
   bool _saving = false;
@@ -48,6 +51,20 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     if (date != null && mounted) setState(() => _injuredOn = date);
   }
 
+  Future<void> _pickLocation() async {
+    final at = await Navigator.push<BodyLocation>(
+      context,
+      MaterialPageRoute(builder: (_) => BodyPickScreen(initial: _location)),
+    );
+    if (at == null || !mounted) return;
+    setState(() {
+      // 還沒取名，或名稱就是上次帶入的部位時，跟著更新。
+      final name = _label.text.trim();
+      if (name.isEmpty || name == _location?.label) _label.text = at.label;
+      _location = at;
+    });
+  }
+
   Future<void> _save() async {
     setState(() => _saving = true);
     final now = DateTime.now();
@@ -59,7 +76,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               createdAt: now,
             ))
         .copyWith(
-            label: _label.text.trim(), injuredOn: _injuredOn, type: _type);
+            label: _label.text.trim(), injuredOn: _injuredOn, type: _type,
+            location: _location);
     try {
       await widget.store.saveCase(result);
       if (mounted) Navigator.pop(context, result);
@@ -88,6 +106,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               hintText: '例如：左膝擦傷',
               border: OutlineInputBorder(),
             ),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: _pickLocation,
+            icon: const Icon(Icons.accessibility_new),
+            label: Text(_location == null
+                ? '在人體圖上標出位置（可略過）'
+                : '位置：${_location!.label}'),
           ),
           const SizedBox(height: 16),
           OutlinedButton.icon(
