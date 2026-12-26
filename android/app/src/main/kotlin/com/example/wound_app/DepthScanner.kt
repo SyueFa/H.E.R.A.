@@ -250,8 +250,16 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         private fun loop(s: Session, view: ArPreview): Boolean {
             var count = 0
             var verified = false
+            var lastFrame = 0L
+            var lastChange = System.nanoTime()
             while (running) {
                 val frame = s.update()
+                if (frame.timestamp != lastFrame) {
+                    lastFrame = frame.timestamp
+                    lastChange = System.nanoTime()
+                } else if (System.nanoTime() - lastChange > STALL_NANOS) {
+                    throw ScanError("depth", "相機畫面停住了，請重新掃描")
+                }
                 if (frame.timestamp == 0L) continue
                 view.draw(frame)
                 if (!verified) {
@@ -386,6 +394,9 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         const val WIDTH = 720
         const val HEIGHT = 1280
         const val CROP = 640
+
+        /** 相機畫面超過 8 秒沒有更新就視為中斷。 */
+        const val STALL_NANOS = 8_000_000_000L
 
         /** ARCore 文件建議捨棄信心低於一半的深度。 */
         const val MIN_CONFIDENCE = 128
