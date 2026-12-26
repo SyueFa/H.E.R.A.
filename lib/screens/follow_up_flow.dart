@@ -12,6 +12,7 @@ import '../services/assessment_store.dart';
 import '../services/depth_scanner.dart';
 import '../services/healing_assessor.dart';
 import '../services/photo_storage_service.dart';
+import '../services/reminder_service.dart';
 import '../services/sam_segmenter.dart';
 import '../services/user_settings_service.dart';
 import '../services/wound_detector.dart';
@@ -24,6 +25,7 @@ import 'depth_scan_screen.dart';
 import 'mask_edit_screen.dart';
 import 'result_screen.dart';
 import 'symptom_screen.dart';
+import 'visit_reminder_tile.dart';
 
 /// 依序帶使用者走完建檔與追蹤的每個畫面。任何一步按返回都會中止，
 /// 不會留下不完整的紀錄。
@@ -31,6 +33,7 @@ class FollowUpFlow {
   final AssessmentStore store;
   final WoundDetector detector;
   final SamSegmenter sam;
+  final ReminderService reminders;
   static const _pipeline = WoundPipeline();
   static const _hint = '鏡頭距離約 20 公分、正對拍攝。補光燈會自動開關，請拿穩不要動。';
 
@@ -38,6 +41,7 @@ class FollowUpFlow {
     required this.store,
     required this.detector,
     required this.sam,
+    required this.reminders,
   });
 
   Future<T?> _push<T>(BuildContext context, Widget screen) =>
@@ -126,6 +130,8 @@ class FollowUpFlow {
         context,
         ResultScreen(
           assessment: assessment,
+          visitReminder: VisitReminderTile(
+              caseId: wound.id, store: store, reminders: reminders),
           onScan: canScan
               ? (context, latest) => _scan(context, wound!, latest, history)
               : null,

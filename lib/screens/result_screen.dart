@@ -28,7 +28,14 @@ class ResultScreen extends StatefulWidget {
   /// 用 AR 量大小，回傳更新後的紀錄。不支援時是 null，不顯示按鈕。
   final Future<Assessment?> Function(BuildContext context, Assessment latest)?
       onScan;
-  const ResultScreen({super.key, required this.assessment, this.onScan});
+  /// 建議就醫時顯示的提醒設定。
+  final Widget? visitReminder;
+  const ResultScreen({
+    super.key,
+    required this.assessment,
+    this.onScan,
+    this.visitReminder,
+  });
 
   @override
   State<ResultScreen> createState() => _ResultScreenState();
@@ -81,6 +88,11 @@ class _ResultScreenState extends State<ResultScreen> {
               ],
             ),
           ),
+          if (a.status == HealingStatus.deteriorating &&
+              widget.visitReminder != null) ...[
+            const SizedBox(height: 12),
+            widget.visitReminder!,
+          ],
           _section('為什麼是這個結果'),
           for (final r in a.reasons) Text('• $r'),
           _section('面積'),

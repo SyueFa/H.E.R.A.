@@ -112,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     border: Border.all(color: AppTheme.line),
                   ),
                   child: SwitchListTile(
-                    title: const Text('擦藥提醒通知'),
+                    title: const Text('擦藥與就醫提醒通知'),
                     subtitle: const Text(
                       '提醒時間在首頁每個傷口的選單裡設定',
                       style: TextStyle(fontSize: 11.5, color: AppTheme.inkSoft),

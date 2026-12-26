@@ -234,7 +234,7 @@ class _HomeScreenState extends State<HomeScreen> {
               onSelected: _then,
               itemBuilder: (_) => [
                 PopupMenuItem(
-                    value: () => _openCare(c), child: const Text('擦藥提醒與紀錄')),
+                    value: () => _openCare(c), child: const Text('提醒與擦藥紀錄')),
                 PopupMenuItem(
                     value: () => _setLocation(c),
                     child: Text(c.location == null ? '標記傷口位置' : '修改傷口位置')),
