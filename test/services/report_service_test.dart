@@ -41,13 +41,13 @@ void main() {
                 method: AreaMethod.distance, pixels: 1000,
                 cm2: 6 - i * 0.6, reliable: false),
             tissue: {TissueClass.red: 1 - i / 8, TissueClass.pink: i / 8},
+            depthCm2: i.isEven ? 5.5 : null,
           ),
           symptoms: i == 0 ? WarningSymptom.values.toSet() : const {},
           caveats: Caveat.values.toSet(),
           status: HealingStatus.values[i % 3],
           reasons: const ['面積縮小 12%', '顏色往粉紅色新生皮膚變化'],
           photoPath: i == 7 ? '${folder.path}/missing.jpg' : path,
-          depthCm2: i.isEven ? 5.5 : null,
         ),
     ];
 

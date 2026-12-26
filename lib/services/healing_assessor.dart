@@ -36,17 +36,19 @@ class HealingAssessor {
 
     final past = [...history]
       ..sort((a, b) => a.capturedAt.compareTo(b.capturedAt));
-    final comparable =
-        past.where((m) => _area(m, current.area.method) != null).toList();
-    final areas = [
-      for (final m in [...comparable, current])
-        _area(m, current.area.method)!,
-    ];
+    final method = current.trendMethod(past);
+    final comparable = past.where((m) => m.areaBy(method) != null).toList();
+    List<double> series(AreaMethod by) =>
+        [...past, current].map((m) => m.areaBy(by)).nonNulls.toList();
+    final areas = series(method);
     final yellows = [
       for (final m in [...past, current]) m.ratio(TissueClass.yellow),
     ];
 
-    if (_roseTwice(areas, (prev, next) => next > prev * (1 + areaNoise))) {
+    // 換了量測方法時，不能漏掉原本方法已經看到的持續變大。
+    if (AreaMethod.values.any((by) =>
+        current.areaBy(by) != null &&
+        _roseTwice(series(by), (prev, next) => next > prev * (1 + areaNoise)))) {
       red.add('面積連續兩次變大');
     }
     if (_roseTwice(yellows, (prev, next) => next - prev > tissueNoise)) {
@@ -93,14 +95,6 @@ class HealingAssessor {
           '面積跟上次差不多',
       ],
     );
-  }
-
-  /// 面積只能跟同一種計算方式比較。
-  double? _area(Measurement m, AreaMethod method) {
-    if (m.area.method != method) return null;
-    final value =
-        method == AreaMethod.pixels ? m.area.pixels.toDouble() : m.area.cm2;
-    return value != null && value > 0 ? value : null;
   }
 
   bool _roseTwice(List<double> v, bool Function(double prev, double next) up) {

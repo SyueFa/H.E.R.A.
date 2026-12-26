@@ -79,6 +79,14 @@ void main() {
     expect(a.caveats, {Caveat.noFlatField});
     expect(a.photoPath, photo);
     expect(a.maskPath, isNull);
+
+    // 補上 AR 量測時更新同一筆，不會多出一筆。
+    await reopened.saveAssessment(a.copyWith(
+        measurement: a.measurement.withDepth(2.2), reasons: ['面積縮小']));
+    final updated = (await reopened.getAssessments('c1')).single;
+    expect((updated.depthCm2, updated.measurement.area.cm2), (2.2, 2.5));
+    expect(updated.reasons, ['面積縮小']);
+    expect(updated.symptoms, a.symptoms);
   });
 
   test('提醒與擦藥紀錄各自屬於自己的傷口', () async {

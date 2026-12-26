@@ -125,15 +125,17 @@ class ReportService {
 
   /// 面積變化圖。不同計算方式不能畫在一起，只畫最近使用的那一種。
   void _chart(Canvas canvas, List<Assessment> records, Rect area) {
-    final method = records.last.measurement.area.method;
+    final all = [for (final r in records) r.measurement];
+    final method = all.last.trendMethod(all.sublist(0, all.length - 1));
     final points = [
-      for (final r in records)
-        if (r.measurement.area.method == method) r.measurement,
+      for (final m in all)
+        if (m.areaBy(method) != null) m,
     ];
-    final real = method == AreaMethod.distance;
+    if (points.isEmpty) return;
+    final real = method != AreaMethod.pixels;
     final values = [
       for (final m in points)
-        real ? m.area.cm2! : m.area.pixels / points.first.area.pixels * 100,
+        real ? m.areaBy(method)! : m.area.pixels / points.first.area.pixels * 100,
     ];
     _text(canvas, real ? '面積變化（cm²）' : '面積變化（第一次＝100%）', area.topLeft,
         area.width,
@@ -199,8 +201,7 @@ class ReportService {
         size: 24, color: AppTheme.inkSoft);
     y += 60;
     final lines = [
-      '面積：${formatArea(a.measurement)}'
-          '${a.depthCm2 == null ? '' : '（AR 實驗值 ${a.depthCm2!.toStringAsFixed(2)} cm²）'}',
+      '面積：${formatArea(a.measurement)}',
       '表面顏色：${[
         for (final e in tissueLabels.entries)
           if ((a.measurement.ratio(e.key) * 100).round() > 0)

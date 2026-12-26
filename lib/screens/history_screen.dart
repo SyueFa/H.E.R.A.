@@ -43,15 +43,20 @@ class HistoryList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 不同計算方式的面積不能畫在同一條線上，只畫最近使用的那一種。
-    final method = assessments.last.measurement.area.method;
+    final all = [for (final a in assessments) a.measurement];
+    final method = all.last.trendMethod(all.sublist(0, all.length - 1));
     final points = [
-      for (final a in assessments)
-        if (a.measurement.area.method == method) a.measurement,
+      for (final m in all)
+        if (m.areaBy(method) != null) m,
     ];
-    double value(Measurement m) => method == AreaMethod.distance
-        ? m.area.cm2!
-        : m.area.pixels / points.first.area.pixels * 100;
-    final unit = method == AreaMethod.distance ? 'cm²' : '%（第一次＝100）';
+    double value(Measurement m) => method == AreaMethod.pixels
+        ? m.area.pixels / points.first.area.pixels * 100
+        : m.areaBy(method)!;
+    final unit = switch (method) {
+      AreaMethod.depth => 'cm²（AR 量測）',
+      AreaMethod.distance => 'cm²',
+      AreaMethod.pixels => '%（第一次＝100）',
+    };
 
     return ListView(
       padding: const EdgeInsets.all(16),
