@@ -31,6 +31,7 @@ class WoundRecord {
   final TissueComposition tissue;
   final HealingStatus status;
   final bool infectionSafetyNetTriggered; // 是否觸發「感染安全網」直接建議就醫
+  final bool isDemo; // 數值是示範用的亂數，不是照片的分析結果
 
   const WoundRecord({
     required this.id,
@@ -42,6 +43,8 @@ class WoundRecord {
     required this.status,
     this.areaChangePct,
     this.infectionSafetyNetTriggered = false,
+    // 預設 true：漏填時寧可標成示範，也不能讓假資料被當成真實結果。
+    this.isDemo = true,
   });
 }
 
