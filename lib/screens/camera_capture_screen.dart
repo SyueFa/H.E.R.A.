@@ -1,9 +1,9 @@
 import 'dart:io';
-import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import '../models/wound_record.dart';
 import '../models/app_theme.dart';
+import '../services/demo_analysis_service.dart';
 import '../services/decision_service.dart';
 import '../services/photo_storage_service.dart';
 import '../services/storage_service.dart';
@@ -35,6 +35,7 @@ class CameraCaptureScreen extends StatefulWidget {
 class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
   CameraController? _controller;
   final YoloService _yolo = YoloService();
+  final DemoAnalysisService _demo = DemoAnalysisService();
 
   // 目前 _analyzeImage() 裡真實模型分支還在 throw UnimplementedError，
   // 尚未走到呼叫 _hsv.analyze() 那一步，所以這個欄位暫時沒被使用。
@@ -222,28 +223,8 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
     return (areaCm2, tissue, true);
   }
 
-  /// 示範資料：面積在前次基礎上做小幅隨機變動，組織比例隨機生成但
-  /// 四色合計 100%，讓決策樹、趨勢圖、燈號都有東西可以測試。
-  (double, TissueComposition) _mockAnalysis({double? previousAreaCm2}) {
-    final rand = Random();
-    final base = previousAreaCm2 ?? (3 + rand.nextDouble() * 4);
-    final areaCm2 = (base * (0.85 + rand.nextDouble() * 0.3)).clamp(0.5, 30.0);
-
-    final red = 20 + rand.nextDouble() * 50;
-    final yellow = rand.nextDouble() * (100 - red) * 0.6;
-    final black = rand.nextDouble() * (100 - red - yellow) * 0.5;
-    final yellowGreen = 100 - red - yellow - black;
-
-    return (
-      areaCm2,
-      TissueComposition(
-        redGranulationPct: red,
-        yellowSloughPct: yellow,
-        blackNecrosisPct: black,
-        yellowGreenPusPct: yellowGreen.clamp(0, 100),
-      ),
-    );
-  }
+  (double, TissueComposition) _mockAnalysis({double? previousAreaCm2}) =>
+      _demo.generate(previousAreaCm2: previousAreaCm2);
 
   void _showResultDialog(
     DecisionResult result, {
