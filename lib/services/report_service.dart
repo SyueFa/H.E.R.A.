@@ -38,13 +38,19 @@ class ReportService {
     if (await folder.exists()) await folder.delete(recursive: true);
   }
 
+  /// 清空後的分享暫存資料夾。
+  static Future<Directory> emptyFolder() async {
+    await clear();
+    final folder = await _folder();
+    await folder.create(recursive: true);
+    return folder;
+  }
+
   /// 產生 PDF，回傳檔案路徑。
   Future<String> create(WoundCase wound, List<Assessment> records) async {
     final pages = await renderPages(wound, records, DateTime.now());
     final bytes = await Isolate.run(() => _toPdf(pages));
-    await clear();
-    final folder = await _folder();
-    await folder.create(recursive: true);
+    final folder = await emptyFolder();
     final file = File(p.join(folder.path, '傷口紀錄.pdf'));
     await file.writeAsBytes(bytes, flush: true);
     return file.path;

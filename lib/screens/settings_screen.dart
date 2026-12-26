@@ -3,16 +3,23 @@ import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
 import '../services/assessment_store.dart';
 import '../services/reminder_service.dart';
+import '../services/sam_segmenter.dart';
 import '../services/user_settings_service.dart';
 import 'camera_setup_screen.dart';
+import 'field_test_screen.dart';
 
 /// 「我的」頁面：本機端的個人化設定（不是雲端帳號系統，
 /// 這個 App 走離線優先設計，所有資料只存在裝置本機）。
 class SettingsScreen extends StatefulWidget {
   final AssessmentStore store;
   final ReminderService reminders;
-  const SettingsScreen(
-      {super.key, required this.store, required this.reminders});
+  final SamSegmenter sam;
+  const SettingsScreen({
+    super.key,
+    required this.store,
+    required this.reminders,
+    required this.sam,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -133,6 +140,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     subtitle: const Text('對白紙拍一次，讓顏色判讀更準。換手機要重做。'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: _calibrate,
+                  ),
+                ),
+                Card(
+                  child: ListTile(
+                    title: const Text('實測工具'),
+                    subtitle: const Text('開發測試用：檢查面積與距離誤差、匯出數據'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => FieldTestScreen(
+                            store: widget.store, sam: widget.sam),
+                      ),
+                    ),
                   ),
                 ),
                 if (defaultTargetPlatform == TargetPlatform.android)

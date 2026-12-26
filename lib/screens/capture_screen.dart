@@ -19,6 +19,9 @@ class CaptureScreen<T> extends StatefulWidget {
   final Future<T> Function(ProcessedCapture capture, {required bool force})
       onCaptured;
 
+  /// 需要重拍時呼叫，用來統計失敗原因。
+  final void Function(RetakeReason reason)? onRetake;
+
   /// 補光校正時重新取得 RAW 顏色係數。
   final bool resetColor;
 
@@ -35,6 +38,7 @@ class CaptureScreen<T> extends StatefulWidget {
     required this.onCaptured,
     this.showCenterFrame = false,
     this.flatField,
+    this.onRetake,
     this.resetColor = false,
     this.settings,
     this.skippable = const {},
@@ -135,6 +139,7 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
       final capture = await _pipeline.process(shots, widget.flatField);
       await _finish(capture, force: false);
     } on RetakeException catch (e) {
+      widget.onRetake?.call(e.reason);
       _show(e.reason.message);
     } catch (e) {
       _show('拍攝失敗，請再試一次（$e）');
