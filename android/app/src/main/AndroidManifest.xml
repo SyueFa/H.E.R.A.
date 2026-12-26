@@ -1,8 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 重新開機後要重排擦藥提醒。 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 只用在 QR Code 分享：在區域網路上把報告傳給對方，不連到任何外部伺服器。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="wound_app"
+        android:label="H.E.R.A."
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"
