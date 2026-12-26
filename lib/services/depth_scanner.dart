@@ -24,7 +24,8 @@ class DepthScanner {
     }
   }
 
-  Future<({int textureId, double aspect})> open() async {
+  /// [depth] 只有測試時會是 false，用來在沒有深度的模擬器上檢查其他步驟。
+  Future<({int textureId, double aspect})> open({bool depth = true}) async {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'state') {
         final r = call.arguments as Map;
@@ -37,7 +38,7 @@ class DepthScanner {
         failure.value = call.arguments as String;
       }
     });
-    final r = await _call('open');
+    final r = await _call('open', {'depth': depth});
     return (
       textureId: r['textureId']! as int,
       aspect: (r['width']! as int) / (r['height']! as int),
@@ -60,9 +61,11 @@ class DepthScanner {
 
   Future<void> close() => _channel.invokeMethod<void>('close');
 
-  Future<Map<String, Object?>> _call(String method) async {
+  Future<Map<String, Object?>> _call(String method,
+      [Map<String, Object?>? arguments]) async {
     try {
-      return (await _channel.invokeMapMethod<String, Object?>(method))!;
+      return (await _channel.invokeMapMethod<String, Object?>(
+          method, arguments))!;
     } on PlatformException catch (e) {
       throw CaptureException(e.message ?? e.code,
           permissionDenied: e.code == 'permission');
