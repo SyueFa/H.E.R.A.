@@ -136,6 +136,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         scan = null
     }
 
+    private class Lens(val fx: Double, val fy: Double, val cx: Double, val cy: Double)
+
     /** 一次掃描。ARCore 與 OpenGL 都只在 [thread] 上使用。 */
     private inner class Scan(private val depth: Boolean) {
         private val entry = main.createTexture(textures)
@@ -247,7 +249,6 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
 
         private fun capture(s: Session, frame: Frame): Map<String, Any> {
             if (depth && frame.camera.trackingState != TrackingState.TRACKING) throw notReady()
-            val lens = frame.camera.imageIntrinsics
             val rotation = (activity.getSystemService(CameraManager::class.java))
                 .getCameraCharacteristics(s.cameraConfig.cameraId)
                 .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
@@ -263,28 +264,66 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                     points[i] -= left
                     points[i + 1] -= top
                 }
-                // 鏡頭參數對應的影像尺寸不一定等於拿到的影像，要換算到同一個尺寸。
-                val (lensWidth, lensHeight) = lens.imageDimensions
-                val sx = image.width.toDouble() / lensWidth
-                val sy = image.height.toDouble() / lensHeight
+                val lens = lensFor(frame, image.width, image.height)
                 Log.i(
                     "wound-depth",
-                    "影像 ${image.width}x${image.height}，鏡頭 ${lensWidth}x$lensHeight，" +
-                        "焦距 ${lens.focalLength.toList()}，中心 ${lens.principalPoint.toList()}，" +
+                    "換算後焦距 ${lens.fx}, ${lens.fy}，中心 ${lens.cx}, ${lens.cy}，" +
                         "裁切 $left,$top,$side，旋轉 $rotation，深度點 ${points.size / 3}",
                 )
-                if (abs(sx / sy - 1) > 0.01) throw ScanError("depth", "鏡頭資料跟照片的比例不同，無法量測")
+                if (abs(lens.fx / lens.fy - 1) > 0.02) {
+                    throw ScanError("depth", "鏡頭資料跟照片的比例不同，無法量測")
+                }
                 return mapOf(
                     "photo" to jpeg(image, left, top, side),
                     "side" to side,
                     "rotation" to rotation,
                     "points" to points,
-                    "fx" to lens.focalLength[0] * sx,
-                    "fy" to lens.focalLength[1] * sy,
-                    "cx" to lens.principalPoint[0] * sx - left,
-                    "cy" to lens.principalPoint[1] * sy - top,
+                    "fx" to lens.fx,
+                    "fy" to lens.fy,
+                    "cx" to lens.cx - left,
+                    "cy" to lens.cy - top,
                 )
             }
+        }
+
+        /**
+         * 換算到 [width]×[height] 照片上的鏡頭參數。
+         *
+         * 有些裝置的 imageIntrinsics 跟照片比例不同（其中一邊被裁切過），
+         * 這時改用畫面材質的鏡頭參數，再依 ARCore 的座標對應換算到照片上。
+         */
+        private fun lensFor(frame: Frame, width: Int, height: Int): Lens {
+            val direct = frame.camera.imageIntrinsics
+            val (dw, dh) = direct.imageDimensions
+            val texture = frame.camera.textureIntrinsics
+            val (tw, th) = texture.imageDimensions
+            val map = FloatArray(4)
+            frame.transformCoordinates2d(
+                Coordinates2d.TEXTURE_NORMALIZED, floatArrayOf(0f, 0f, 1f, 1f),
+                Coordinates2d.IMAGE_NORMALIZED, map,
+            )
+            Log.i(
+                "wound-depth",
+                "照片 ${width}x$height，影像鏡頭 ${dw}x$dh ${direct.focalLength.toList()} " +
+                    "${direct.principalPoint.toList()}，材質鏡頭 ${tw}x$th " +
+                    "${texture.focalLength.toList()} ${texture.principalPoint.toList()}，" +
+                    "材質到照片 ${map.toList()}",
+            )
+            val sx = width.toDouble() / dw
+            val sy = height.toDouble() / dh
+            if (abs(sx / sy - 1) <= 0.01) {
+                return Lens(
+                    direct.focalLength[0] * sx, direct.focalLength[1] * sy,
+                    direct.principalPoint[0] * sx, direct.principalPoint[1] * sy,
+                )
+            }
+            val mx = (map[2] - map[0]).toDouble() * width / tw
+            val my = (map[3] - map[1]).toDouble() * height / th
+            return Lens(
+                texture.focalLength[0] * abs(mx), texture.focalLength[1] * abs(my),
+                map[0] * width + texture.principalPoint[0] * mx,
+                map[1] * height + texture.principalPoint[1] * my,
+            )
         }
 
         /** 可信的深度點：在 [width]×[height] 影像上的座標 x、y 與深度（公釐），三個一組。 */
