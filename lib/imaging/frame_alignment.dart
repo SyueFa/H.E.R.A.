@@ -32,6 +32,17 @@ Shift estimateShift(LinearImage reference, LinearImage moving) {
   return best;
 }
 
+/// 畫面有沒有足夠的紋理可以對齊。白紙或很平滑的皮膚沒有紋理，
+/// 算出來的平移只是雜訊；這種畫面稍微位移也不影響平均結果。
+bool hasTexture(LinearImage image) {
+  final g = _gradient(image);
+  var sum = 0.0;
+  for (final v in g.d) {
+    sum += v;
+  }
+  return sum / g.d.length > ImagingParams.minTexture * image.meanLuminance;
+}
+
 /// 依平移量把 [moving] 疊加到 [sum]。超出影像的部分用最近的邊緣像素。
 void accumulateShifted(LinearImage sum, LinearImage moving, Shift shift) {
   final w = sum.width, h = sum.height;
