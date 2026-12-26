@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import '../models/app_theme.dart';
 import '../models/assessment.dart';
 import '../models/healing_status.dart';
 import '../services/assessment_store.dart';
 import '../services/reminder_service.dart';
+import '../services/report_service.dart';
 import 'care_screen.dart';
 import 'follow_up_flow.dart';
 import 'history_screen.dart';
@@ -65,6 +67,32 @@ class _HomeScreenState extends State<HomeScreen> {
               wound: c, store: widget.store, reminders: widget.reminders),
         ),
       );
+
+  Future<void> _share(WoundCase c) async {
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String text) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+    // iPad 的分享選單需要一個定位點。
+    final origin = (context.findRenderObject()! as RenderBox).size;
+    try {
+      final records = await widget.store.getAssessments(c.id);
+      if (records.isEmpty) {
+        say('還沒有紀錄可以匯出');
+        return;
+      }
+      say('正在產生報告…');
+      final path = await const ReportService().create(c, records);
+      messenger.hideCurrentSnackBar();
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(path, mimeType: 'application/pdf')],
+        sharePositionOrigin:
+            Rect.fromCenter(center: origin.center(Offset.zero), width: 1, height: 1),
+      ));
+    } catch (e) {
+      say('匯出失敗：$e');
+    }
+  }
 
   Future<void> _delete(WoundCase c) async {
     final sure = await showDialog<bool>(
@@ -162,6 +190,8 @@ class _HomeScreenState extends State<HomeScreen> {
               itemBuilder: (_) => [
                 PopupMenuItem(
                     value: () => _openCare(c), child: const Text('擦藥提醒與紀錄')),
+                PopupMenuItem(
+                    value: () => _share(c), child: const Text('匯出 PDF 報告')),
                 PopupMenuItem(
                     value: () => _delete(c), child: const Text('刪除檔案')),
               ],
