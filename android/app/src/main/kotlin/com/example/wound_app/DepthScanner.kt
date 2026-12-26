@@ -14,6 +14,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.Surface
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
 import com.google.ar.core.Coordinates2d
@@ -136,14 +137,13 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         scan = null
     }
 
-    private class Lens(val fx: Double, val fy: Double, val cx: Double, val cy: Double)
-
     /** 一次掃描。ARCore 與 OpenGL 都只在 [thread] 上使用。 */
     private inner class Scan(private val depth: Boolean) {
         private val entry = main.createTexture(textures)
         private val ready = CompletableFuture<Unit>()
         private val request = AtomicReference<CompletableFuture<Map<String, Any>>?>()
         private val thread = Thread(::run, "wound-depth")
+        private val cameras = ArrayDeque<CameraConfig>()
         @Volatile private var running = true
         val textureId get() = entry.id()
 
@@ -198,9 +198,12 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             else listOf(Config.DepthMode.RAW_DEPTH_ONLY, Config.DepthMode.AUTOMATIC)
                 .firstOrNull { s.isDepthModeSupported(it) }
                 ?: throw ScanError("unsupported", "這支手機的 ARCore 不支援深度")
-            // 傷口在畫面裡很小，選解析度最高的相機影像。
-            s.cameraConfig = s.getSupportedCameraConfigs(CameraConfigFilter(s))
-                .maxByOrNull { it.imageSize.width.toLong() * it.imageSize.height }!!
+            // 傷口在畫面裡很小，從解析度最高的相機影像開始試。
+            cameras.addAll(
+                s.getSupportedCameraConfigs(CameraConfigFilter(s))
+                    .sortedByDescending { it.imageSize.width.toLong() * it.imageSize.height },
+            )
+            s.cameraConfig = cameras.removeFirst()
             s.configure(
                 s.config.apply {
                     depthMode = mode
@@ -212,12 +215,51 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             )
         }
 
+        /**
+         * 有些裝置交出來的照片尺寸跟選定的設定不同，鏡頭參數就對不上照片。
+         * 遇到時換下一個設定。回傳 true 表示目前的設定可以用。
+         */
+        private fun verify(s: Session, frame: Frame): Boolean {
+            val ok = try {
+                frame.acquireCameraImage().use { image ->
+                    val lens = frame.camera.imageIntrinsics
+                    Log.i(
+                        "wound-depth",
+                        "設定 ${s.cameraConfig.imageSize}，照片 ${image.width}x${image.height}，" +
+                            "鏡頭 ${lens.imageDimensions.toList()}，焦距 " +
+                            "${lens.focalLength.toList()}，中心 ${lens.principalPoint.toList()}",
+                    )
+                    matches(image, frame)
+                }
+            } catch (e: NotYetAvailableException) {
+                return false
+            }
+            if (ok) return true
+            if (cameras.isEmpty()) {
+                throw ScanError("unsupported", "這支手機的 AR 鏡頭資料跟照片對不上，無法量測")
+            }
+            s.pause()
+            s.cameraConfig = cameras.removeFirst()
+            s.resume()
+            return false
+        }
+
+        private fun matches(image: Image, frame: Frame): Boolean {
+            val (w, h) = frame.camera.imageIntrinsics.imageDimensions
+            return image.width == w && image.height == h
+        }
+
         private fun loop(s: Session, view: ArPreview) {
             var count = 0
+            var verified = false
             while (running) {
                 val frame = s.update()
                 if (frame.timestamp == 0L) continue
                 view.draw(frame)
+                if (!verified) {
+                    verified = verify(s, frame)
+                    continue
+                }
                 request.getAndSet(null)?.let { future ->
                     try {
                         future.complete(capture(s, frame))
@@ -253,6 +295,10 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                 .getCameraCharacteristics(s.cameraConfig.cameraId)
                 .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             frame.acquireCameraImage().use { image ->
+                val lens = frame.camera.imageIntrinsics
+                if (!matches(image, frame)) {
+                    throw ScanError("depth", "鏡頭資料跟照片的尺寸不同，無法量測")
+                }
                 val points =
                     if (depth) depthPoints(frame, image.width, image.height) else FloatArray(0)
                 if (depth && points.isEmpty()) throw notReady()
@@ -264,66 +310,17 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                     points[i] -= left
                     points[i + 1] -= top
                 }
-                val lens = lensFor(frame, image.width, image.height)
-                Log.i(
-                    "wound-depth",
-                    "換算後焦距 ${lens.fx}, ${lens.fy}，中心 ${lens.cx}, ${lens.cy}，" +
-                        "裁切 $left,$top,$side，旋轉 $rotation，深度點 ${points.size / 3}",
-                )
-                if (abs(lens.fx / lens.fy - 1) > 0.02) {
-                    throw ScanError("depth", "鏡頭資料跟照片的比例不同，無法量測")
-                }
                 return mapOf(
                     "photo" to jpeg(image, left, top, side),
                     "side" to side,
                     "rotation" to rotation,
                     "points" to points,
-                    "fx" to lens.fx,
-                    "fy" to lens.fy,
-                    "cx" to lens.cx - left,
-                    "cy" to lens.cy - top,
+                    "fx" to lens.focalLength[0].toDouble(),
+                    "fy" to lens.focalLength[1].toDouble(),
+                    "cx" to lens.principalPoint[0].toDouble() - left,
+                    "cy" to lens.principalPoint[1].toDouble() - top,
                 )
             }
-        }
-
-        /**
-         * 換算到 [width]×[height] 照片上的鏡頭參數。
-         *
-         * 有些裝置的 imageIntrinsics 跟照片比例不同（其中一邊被裁切過），
-         * 這時改用畫面材質的鏡頭參數，再依 ARCore 的座標對應換算到照片上。
-         */
-        private fun lensFor(frame: Frame, width: Int, height: Int): Lens {
-            val direct = frame.camera.imageIntrinsics
-            val (dw, dh) = direct.imageDimensions
-            val texture = frame.camera.textureIntrinsics
-            val (tw, th) = texture.imageDimensions
-            val map = FloatArray(4)
-            frame.transformCoordinates2d(
-                Coordinates2d.TEXTURE_NORMALIZED, floatArrayOf(0f, 0f, 1f, 1f),
-                Coordinates2d.IMAGE_NORMALIZED, map,
-            )
-            Log.i(
-                "wound-depth",
-                "照片 ${width}x$height，影像鏡頭 ${dw}x$dh ${direct.focalLength.toList()} " +
-                    "${direct.principalPoint.toList()}，材質鏡頭 ${tw}x$th " +
-                    "${texture.focalLength.toList()} ${texture.principalPoint.toList()}，" +
-                    "材質到照片 ${map.toList()}",
-            )
-            val sx = width.toDouble() / dw
-            val sy = height.toDouble() / dh
-            if (abs(sx / sy - 1) <= 0.01) {
-                return Lens(
-                    direct.focalLength[0] * sx, direct.focalLength[1] * sy,
-                    direct.principalPoint[0] * sx, direct.principalPoint[1] * sy,
-                )
-            }
-            val mx = (map[2] - map[0]).toDouble() * width / tw
-            val my = (map[3] - map[1]).toDouble() * height / th
-            return Lens(
-                texture.focalLength[0] * abs(mx), texture.focalLength[1] * abs(my),
-                map[0] * width + texture.principalPoint[0] * mx,
-                map[1] * height + texture.principalPoint[1] * my,
-            )
         }
 
         /** 可信的深度點：在 [width]×[height] 影像上的座標 x、y 與深度（公釐），三個一組。 */

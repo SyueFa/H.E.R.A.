@@ -50,6 +50,8 @@ void main() {
       expect((image.width, image.height), (photo.width, photo.height));
       expect(colors(image), greaterThan(20), reason: '照片不能是單一顏色');
       expect(photo.fx, greaterThan(0));
+      expect(photo.fy, closeTo(photo.fx, photo.fx * 0.02),
+          reason: '橫向與直向焦距應該相近，差太多代表照片尺寸對不上');
       expect(photo.cx, closeTo(photo.width / 2, photo.width * 0.2));
       expect(photo.cy, closeTo(photo.height / 2, photo.height * 0.2));
 
