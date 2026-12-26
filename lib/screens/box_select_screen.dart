@@ -73,7 +73,9 @@ class _BoxSelectScreenState extends State<BoxSelectScreen> {
                   child: LayoutBuilder(builder: (context, size) {
                     final scale = size.maxWidth / widget.width;
                     return GestureDetector(
-                      onPanStart: (d) => _start = d.localPosition,
+                      key: const Key('box-canvas'),
+                      // 用按下的位置當起點；onPanStart 要滑動一段才會觸發。
+                      onPanDown: (d) => _start = d.localPosition,
                       onPanUpdate: (d) => _drag(d.localPosition, scale),
                       onTapUp: (d) => _tap(d.localPosition, scale),
                       child: CustomPaint(

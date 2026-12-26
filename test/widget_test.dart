@@ -1,20 +1,233 @@
-// 基本 smoke test：確認 App 能正常建置起來，不會一啟動就崩潰。
-//
-// 這裡刻意只用 tester.pump() 而不是 pumpAndSettle()：App 啟動後
-// RootShell → HomeScreen 會去讀本機 SQLite 資料庫、CameraCaptureScreen
-// 會嘗試初始化相機，這些非同步操作在純 widget test 環境下不會真的
-// 完成（沒有真實裝置的相機/檔案系統），用 pumpAndSettle() 會卡住等到
-// timeout。單次 pump() 只確認第一幀能正常畫出來即可。
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:hera/imaging/area_estimation.dart';
+import 'package:hera/imaging/pixel_mask.dart';
+import 'package:hera/imaging/tissue_analysis.dart';
 import 'package:hera/main.dart';
+import 'package:hera/models/assessment.dart';
+import 'package:hera/models/healing_status.dart';
+import 'package:hera/models/questionnaire.dart';
+import 'package:hera/screens/box_select_screen.dart';
+import 'package:hera/screens/case_form_screen.dart';
+import 'package:hera/screens/history_screen.dart';
+import 'package:hera/screens/mask_edit_screen.dart';
+import 'package:hera/screens/symptom_screen.dart';
+import 'package:hera/services/assessment_store.dart';
+import 'package:hera/services/capture_service.dart';
+import 'package:hera/services/wound_detector.dart';
+import 'package:hera/services/wound_pipeline.dart';
+import 'package:image/image.dart' as img;
+
+/// 開啟 [screen] 並回傳它 pop 時的結果。
+Future<List<Object?>> open(WidgetTester tester, Widget screen) async {
+  final results = <Object?>[];
+  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.devicePixelRatio = 3;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(MaterialApp(
+    home: Builder(
+      builder: (context) => TextButton(
+        onPressed: () async => results.add(await Navigator.push<Object?>(
+            context, MaterialPageRoute(builder: (_) => screen))),
+        child: const Text('open'),
+      ),
+    ),
+  ));
+  await tester.tap(find.text('open'));
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  return results;
+}
+
+bool enabled(WidgetTester tester, String label) =>
+    tester.widget<FilledButton>(find.widgetWithText(FilledButton, label)).onPressed !=
+    null;
 
 void main() {
-  testWidgets('App 啟動時應能正常建置畫面', (WidgetTester tester) async {
+  final photo = img.encodeJpg(img.Image(width: 90, height: 120));
+
+  testWidgets('App 啟動時應能正常建置畫面', (tester) async {
     await tester.pumpWidget(const WoundApp());
     await tester.pump();
-
     expect(find.byType(MaterialApp), findsOneWidget);
+  });
+
+  testWidgets('勾選急症時顯示就醫警示，而且不能進入拍照', (tester) async {
+    await open(
+      tester,
+      CaseFormScreen(
+        store: AssessmentStore(),
+        existing: WoundCase(
+          id: 'x',
+          label: '左膝',
+          createdAt: DateTime(2026),
+          injuredOn: DateTime(2026),
+          type: WoundType.cut,
+        ),
+      ),
+    );
+    const next = '下一步：拍健康皮膚';
+    expect(enabled(tester, next), false);
+    await tester.tap(find.text('以上都沒有'));
+    await tester.pump();
+    expect(enabled(tester, next), true);
+
+    await tester.tap(find.text(EmergencySign.bleeding.label));
+    await tester.pump();
+    expect(find.textContaining('請先就醫'), findsOneWidget);
+    expect(enabled(tester, next), false);
+  });
+
+  testWidgets('症狀問卷沒有回答不能繼續', (tester) async {
+    final results = await open(tester, const SymptomScreen());
+    expect(enabled(tester, '看結果'), false);
+    await tester.tap(find.text('以上都沒有'));
+    await tester.pump();
+    await tester.tap(find.text(WarningSymptom.pus.label));
+    await tester.pump();
+    await tester.tap(find.text('看結果'));
+    await tester.pumpAndSettle();
+    expect(results.single, {WarningSymptom.pus});
+  });
+
+  testWidgets('拖曳畫框得到正確的影像座標', (tester) async {
+    final results = await open(
+        tester, BoxSelectScreen(photo: photo, width: 90, height: 120));
+    expect(enabled(tester, '確認'), false);
+    final area = tester.getRect(find.byKey(const Key('box-canvas')));
+    final scale = area.width / 90;
+    final g = await tester.startGesture(area.topLeft + const Offset(20, 30) * scale);
+    await g.moveTo(area.topLeft + const Offset(40, 50) * scale);
+    await g.moveTo(area.topLeft + const Offset(70, 90) * scale);
+    await g.up();
+    await tester.pump();
+    await tester.tap(find.text('確認'));
+    await tester.pumpAndSettle();
+    final box = results.single! as PixelRect;
+    expect(box.left, closeTo(20, 1));
+    expect(box.top, closeTo(30, 1));
+    expect(box.right, closeTo(70, 1));
+    expect(box.bottom, closeTo(90, 1));
+  });
+
+  testWidgets('補上、復原、擦除都作用在正確的位置', (tester) async {
+    final auto = PixelMask(90, 120);
+    for (var y = 40; y < 60; y++) {
+      for (var x = 40; x < 60; x++) {
+        auto.set(x, y, true);
+      }
+    }
+    final results =
+        await open(tester, MaskEditScreen(photo: photo, automatic: auto));
+    final area = tester.getRect(find.byKey(const Key('mask-canvas')));
+    Offset at(double x, double y) =>
+        area.topLeft + Offset(x, y) * (area.width / 90);
+
+    await tester.tapAt(at(20, 20));
+    await tester.pump();
+    await tester.tap(find.byTooltip('復原'));
+    await tester.pump();
+    await tester.tapAt(at(75, 100));
+    await tester.tap(find.text('擦除'));
+    await tester.pump();
+    await tester.tapAt(at(50, 50));
+    await tester.pump();
+    await tester.tap(find.text('範圍正確，下一步'));
+    await tester.pumpAndSettle();
+    final mask = results.single! as PixelMask;
+    expect(mask.at(20, 20), false);
+    expect(mask.at(75, 100), true);
+    expect(mask.at(50, 50), false);
+    expect(mask.at(41, 41), true);
+    expect(auto.at(50, 50), true, reason: '不能改到自動結果');
+  });
+
+  testWidgets('紀錄很多時歷史頁不會超出畫面', (tester) async {
+    final many = [
+      for (var i = 0; i < 40; i++)
+        Assessment(
+          id: '$i',
+          caseId: 'c',
+          measurement: Measurement(
+            capturedAt: DateTime(2026, 1, 1 + i),
+            area: AreaEstimate(
+                method: AreaMethod.pixels,
+                pixels: 1000 - i * 20,
+                cm2: null,
+                reliable: false),
+            tissue: const {TissueClass.red: 1},
+          ),
+          symptoms: const {},
+          caveats: const {},
+          status: HealingStatus.stagnant,
+          reasons: const ['面積跟上次差不多'],
+          photoPath: 'missing.jpg',
+        ),
+    ];
+    await open(tester, Scaffold(body: HistoryList(assessments: many)));
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(find.text('1000 像素'), 600,
+        scrollable: find.byType(Scrollable).first);
+  });
+
+  test('偵測結果換算成影像座標，缺欄位的略過', () {
+    final boxes = WoundDetector.parseBoxes({
+      'boxes': [
+        {'x1_norm': 0.1, 'y1_norm': 0.2, 'x2_norm': 0.5, 'y2_norm': 1.2},
+        {'x1_norm': 0.1},
+      ],
+    }, 100, 200);
+    final b = boxes.single;
+    expect((b.left, b.top, b.right, b.bottom), (10, 40, 50, 200));
+    expect(WoundDetector.parseBoxes({}, 100, 200), isEmpty);
+  });
+
+  test('遮罩存成 PNG 再讀回來不變', () {
+    final r = Random(1);
+    final mask = PixelMask(37, 21,
+        Uint8List.fromList(List.generate(37 * 21, (_) => r.nextInt(2))));
+    expect(decodeMask(encodeMask(mask))!.data, mask.data);
+  });
+
+  test('從照片檔案到量測結果完整跑一次', () async {
+    final dir = Directory.systemTemp.createTempSync('hera_pipe_');
+    var n = 0;
+    String shot({required bool torch, required bool wound}) {
+      final grain = Random(7), noise = Random(n);
+      final out = img.Image(width: 1200, height: 1600);
+      for (final p in out) {
+        final d2 = pow(p.x - 600, 2) + pow(p.y - 800, 2);
+        final c = wound && d2 < 200 * 200 ? (165, 45, 40) : (190, 140, 115);
+        final k = (torch ? 1.0 : 0.35) * (0.96 + grain.nextDouble() * 0.08);
+        int ch(int v) => (v * k + noise.nextInt(3)).round();
+        p.setRgb(ch(c.$1), ch(c.$2), ch(c.$3));
+      }
+      final path = '${dir.path}/${n++}.jpg';
+      File(path).writeAsBytesSync(img.encodeJpg(out, quality: 92));
+      return path;
+    }
+
+    CaptureShots shots(bool wound) => CaptureShots(
+          torch: [shot(torch: true, wound: wound), shot(torch: true, wound: wound)],
+          ambientBefore: [shot(torch: false, wound: wound)],
+          ambientAfter: [shot(torch: false, wound: wound)],
+        );
+    const pipeline = WoundPipeline();
+    final skin = await pipeline.baselineSkin(
+        await pipeline.process(shots(false), null),
+        force: false);
+    final capture = await pipeline.process(shots(true), null);
+    expect((capture.width, capture.height), (600, 800));
+    const box = PixelRect(170, 270, 430, 530);
+    final mask = await pipeline.segment(capture, box, skin);
+    expect(mask.count, closeTo(pi * 100 * 100, 1600));
+    final m = await pipeline.measure(capture, box, skin, mask);
+    expect(m.tissue[TissueClass.red], greaterThan(0.9));
+    expect(m.area.cm2, isNull);
+    expect(m.skinChanged, false);
+    dir.deleteSync(recursive: true);
   });
 }

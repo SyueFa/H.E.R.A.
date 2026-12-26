@@ -71,7 +71,12 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
         if (!mounted) return;
         try {
           await _camera.open();
-          if (mounted) setState(() => (_ready, _error) = (true, null));
+          if (mounted) {
+            setState(() {
+              _ready = true;
+              _error = null;
+            });
+          }
         } on CameraException catch (e) {
           final denied = e.code.startsWith('CameraAccess');
           if (mounted) {

@@ -34,7 +34,12 @@ class _HomeScreenState extends State<HomeScreen> {
         final records = await widget.store.getAssessments(c.id);
         rows.add((c, records.lastOrNull?.status));
       }
-      if (mounted) setState(() => (_cases, _error) = (rows, null));
+      if (mounted) {
+        setState(() {
+          _cases = rows;
+          _error = null;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = '讀取失敗：$e');
     }
