@@ -75,6 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       MaterialPageRoute(
         builder: (_) => CaptureScreen<bool>(
           title: '補光校正',
+          resetColor: true,
           hint: '在暗處對準一張空白的白紙，讓白紙填滿畫面，距離約 20 公分。',
           onCaptured: (capture, {required force}) async {
             final field = await const WoundPipeline().flatField(capture);
@@ -170,7 +171,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SwitchListTile(
                           title: const Text('進階相機（測試中）'),
                           subtitle: const Text(
-                              '顏色更穩定，支援的手機還能換算實際面積。切換後請重做補光校正。'),
+                              '顏色更準確，支援的手機會拍 RAW 並換算實際面積。切換後請重做補光校正，下次追蹤時也會請你重拍健康皮膚。'),
                           value: _advancedCamera,
                           onChanged: (value) {
                             setState(() => _advancedCamera = value);

@@ -31,6 +31,61 @@ class RetakeException implements Exception {
   String toString() => reason.message;
 }
 
+/// 連拍中的一張：線性影像，加上感光元件已經截斷的像素。
+class CaptureFrame {
+  final LinearImage image;
+  final PixelMask saturated;
+  const CaptureFrame(this.image, this.saturated);
+
+  factory CaptureFrame.fromSrgb(img.Image source) {
+    final saturated = PixelMask(source.width, source.height);
+    var i = 0;
+    for (final p in source) {
+      if (max(p.r, max(p.g, p.b)) >= ImagingParams.saturatedLevel) {
+        saturated.data[i] = 1;
+      }
+      i++;
+    }
+    return CaptureFrame(LinearImage.fromSrgb(source), saturated);
+  }
+
+  /// 讀取 Android 端顯影好的 RAW（小端序：HLIN、寬、高、float32 RGB、
+  /// 每像素一個位元組的截斷標記）。
+  factory CaptureFrame.fromRaw(Uint8List bytes) {
+    if (bytes.length < 12 || String.fromCharCodes(bytes, 0, 4) != 'HLIN') {
+      throw const FormatException('RAW 檔案格式不對');
+    }
+    final header = ByteData.sublistView(bytes);
+    final w = header.getInt32(4, Endian.little);
+    final h = header.getInt32(8, Endian.little);
+    final end = 12 + w * h * 12;
+    if (w <= 0 || h <= 0 || bytes.length != end + w * h) {
+      throw const FormatException('RAW 檔案不完整');
+    }
+    // Android 與這個格式都是小端序。先複製，確保對齊到 4 的倍數。
+    final rgb =
+        Uint8List.fromList(Uint8List.sublistView(bytes, 12, end)).buffer;
+    final saturated = PixelMask(w, h);
+    saturated.data.setAll(0, Uint8List.sublistView(bytes, end));
+    return CaptureFrame(
+        LinearImage(w, h, rgb.asFloat32List()), saturated);
+  }
+}
+
+/// RAW 沒有手機的自動提亮，整組連拍乘上同一個倍率，差分仍然成立。
+void exposeRaw(List<CaptureFrame> torch, List<CaptureFrame> ambient) {
+  final bright = quantile(torch.first.image.toLuminance().toList(),
+      ImagingParams.rawExposurePercentile);
+  final gain = (ImagingParams.rawExposureTarget / max(bright, 1e-6))
+      .clamp(1.0, ImagingParams.rawMaxGain);
+  for (final frame in [...torch, ...ambient]) {
+    final data = frame.image.data;
+    for (var i = 0; i < data.length; i++) {
+      data[i] *= gain;
+    }
+  }
+}
+
 /// 一次連拍的處理結果。
 class CaptureResult {
   /// 只有補光燈照亮的線性影像，後續分析都用這張。
@@ -73,22 +128,22 @@ img.Image toWorkingSize(img.Image source) {
 /// [ambientBefore]、[ambientAfter] 是開燈前後的無補光照片，兩者亮度差太多
 /// 代表拍攝途中環境光改變，差分結果不可信。
 CaptureResult processCapture({
-  required List<img.Image> torch,
-  required List<img.Image> ambientBefore,
-  required List<img.Image> ambientAfter,
+  required List<CaptureFrame> torch,
+  required List<CaptureFrame> ambientBefore,
+  required List<CaptureFrame> ambientAfter,
   Float32List? flatField,
 }) {
   if (torch.isEmpty || ambientBefore.isEmpty) {
     throw ArgumentError('至少需要一張補光與一張無補光照片');
   }
-  final lit = torch.map(LinearImage.fromSrgb).toList();
+  final lit = [for (final f in torch) f.image];
   final reference = lit.first;
   final w = reference.width, h = reference.height;
   final litLevel = reference.meanLuminance;
 
   final litMean = _alignedMean(reference, lit, required: true);
-  final before = ambientBefore.map(LinearImage.fromSrgb).toList();
-  final after = ambientAfter.map(LinearImage.fromSrgb).toList();
+  final before = [for (final f in ambientBefore) f.image];
+  final after = [for (final f in ambientAfter) f.image];
   if (after.isNotEmpty) {
     final drift = (_mean(before) - _mean(after)).abs();
     if (drift > ImagingParams.maxAmbientDrift * litLevel) {
@@ -112,7 +167,7 @@ CaptureResult processCapture({
     throw const RetakeException(RetakeReason.tooBright);
   }
 
-  final excluded = _findExcluded(torch, litMean, diff);
+  final excluded = _findExcluded(torch.first.saturated, litMean, diff);
   final canFlatten = flatField != null && flatField.length == w * h;
   if (canFlatten) {
     for (var p = 0; p < w * h; p++) {
@@ -170,21 +225,13 @@ LinearImage _alignedMean(
 }
 
 PixelMask _findExcluded(
-  List<img.Image> torch,
+  PixelMask saturated,
   LinearImage litMean,
   LinearImage diff,
 ) {
   final w = litMean.width, h = litMean.height;
   final mask = PixelMask(w, h);
-
-  final reference = torch.first;
-  var i = 0;
-  for (final p in reference) {
-    if (max(p.r, max(p.g, p.b)) >= ImagingParams.saturatedLevel) {
-      mask.data[i] = 1;
-    }
-    i++;
-  }
+  mask.data.setAll(0, saturated.data);
 
   final lum = diff.toLuminance();
   final around = boxBlur(lum, w, h, max(w, h) ~/ 20);

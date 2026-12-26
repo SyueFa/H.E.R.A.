@@ -19,8 +19,16 @@ class ProcessedCapture {
   /// 跟分析影像同尺寸的補光照片（JPEG），遮罩座標可以直接對應。
   final Uint8List photo;
   final CameraGeometry? geometry;
+  final bool raw;
+  final String colorId;
 
-  const ProcessedCapture(this.result, this.photo, {this.geometry});
+  const ProcessedCapture(
+    this.result,
+    this.photo, {
+    this.geometry,
+    this.raw = false,
+    this.colorId = CaptureShots.jpegColor,
+  });
 
   int get width => result.torchOnly.width;
   int get height => result.torchOnly.height;
@@ -39,19 +47,30 @@ class WoundPipeline {
 
   Future<ProcessedCapture> process(CaptureShots shots, Float32List? flatField) {
     return Isolate.run(() {
-      List<img.Image> load(List<String> paths) => [
-            for (final path in paths) toWorkingSize(_decode(path)),
-          ];
-      final torch = load(shots.torch);
+      img.Image? jpeg;
+      CaptureFrame load(String path) {
+        if (shots.raw) return CaptureFrame.fromRaw(File(path).readAsBytesSync());
+        final image = toWorkingSize(_decode(path));
+        // 第一張補光照片同時用來顯示。
+        if (path == shots.torch.first) jpeg = image;
+        return CaptureFrame.fromSrgb(image);
+      }
+
+      final torch = shots.torch.map(load).toList();
+      final before = shots.ambientBefore.map(load).toList();
+      final after = shots.ambientAfter.map(load).toList();
+      if (shots.raw) exposeRaw(torch, [...before, ...after]);
       return ProcessedCapture(
         processCapture(
           torch: torch,
-          ambientBefore: load(shots.ambientBefore),
-          ambientAfter: load(shots.ambientAfter),
+          ambientBefore: before,
+          ambientAfter: after,
           flatField: flatField,
         ),
-        img.encodeJpg(torch.first, quality: 90),
+        img.encodeJpg(jpeg ?? torch.first.image.toSrgbImage(), quality: 90),
         geometry: shots.geometry,
+        raw: shots.raw,
+        colorId: shots.colorId,
       );
     });
   }

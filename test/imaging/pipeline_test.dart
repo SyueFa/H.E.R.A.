@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,8 @@ import 'package:hera/imaging/skin_reference.dart';
 import 'package:hera/imaging/tissue_analysis.dart';
 import 'package:hera/imaging/torch_capture.dart';
 import 'package:hera/imaging/wound_segmentation.dart';
+import 'package:hera/services/capture_service.dart';
+import 'package:hera/services/wound_pipeline.dart';
 import 'package:image/image.dart' as img;
 
 const w = 240, h = 180;
@@ -56,6 +59,9 @@ img.Image scene({
   return out;
 }
 
+List<CaptureFrame> frames(List<img.Image> images) =>
+    images.map(CaptureFrame.fromSrgb).toList();
+
 CaptureResult capture({
   List<double> ambient = const [0.15, 0.15, 0.15],
   double torchLevel = 0.7,
@@ -71,9 +77,9 @@ CaptureResult capture({
       wound: wound, glare: glare, hasWound: hasWound, seed: seed,
       dx: s.$1, dy: s.$2);
   return processCapture(
-    torch: [shot(true, 1), shot(true, 2, shifts[0])],
-    ambientBefore: [shot(false, 3, shifts[1])],
-    ambientAfter: [shot(false, 4, shifts[2])],
+    torch: frames([shot(true, 1), shot(true, 2, shifts[0])]),
+    ambientBefore: frames([shot(false, 3, shifts[1])]),
+    ambientAfter: frames([shot(false, 4, shifts[2])]),
     flatField: flatField,
   );
 }
@@ -122,6 +128,67 @@ void main() {
     expect(diff / n, lessThan(0.005));
   });
 
+  test('RAW 檔案：曝光偏暗也能找到傷口，截斷的像素會排除', () async {
+    final folder = await Directory.systemTemp.createTemp('hera_raw');
+    addTearDown(() => folder.delete(recursive: true));
+    // 模擬 Android 端的輸出：線性、只有四分之一亮度，左上角一點截斷。
+    String write(String name, img.Image source, {bool clipped = false}) {
+      final rgb = LinearImage.fromSrgb(source).data;
+      final bytes = ByteData(12 + rgb.length * 4 + w * h);
+      'HLIN'.codeUnits.asMap().forEach(bytes.setUint8);
+      bytes.setInt32(4, w, Endian.little);
+      bytes.setInt32(8, h, Endian.little);
+      for (var i = 0; i < rgb.length; i++) {
+        bytes.setFloat32(12 + i * 4, rgb[i] / 4, Endian.little);
+      }
+      if (clipped) bytes.setUint8(12 + rgb.length * 4 + 20 * w + 20, 1);
+      final file = File('${folder.path}/$name')
+        ..writeAsBytesSync(bytes.buffer.asUint8List());
+      return file.path;
+    }
+
+    Future<ProcessedCapture> process({required bool hasWound}) =>
+        const WoundPipeline().process(
+          CaptureShots(
+            torch: [
+              write('t1', scene(torch: true, seed: 1, hasWound: hasWound),
+                  clipped: true),
+              write('t2', scene(torch: true, seed: 2, hasWound: hasWound)),
+            ],
+            ambientBefore: [
+              write('b', scene(torch: false, seed: 3, hasWound: hasWound)),
+            ],
+            ambientAfter: [
+              write('a', scene(torch: false, seed: 4, hasWound: hasWound)),
+            ],
+            raw: true,
+            colorId: 'raw-1',
+          ),
+          null,
+        );
+    const pipeline = WoundPipeline();
+    final skin = await pipeline.baselineSkin(await process(hasWound: false),
+        force: false);
+    final c = await process(hasWound: true);
+    expect((c.raw, c.colorId), (true, 'raw-1'));
+    expect(c.result.excluded.at(20, 20), true);
+    expect(c.result.excluded.at(60, 20), false);
+    final photo = img.decodeJpg(c.photo)!;
+    expect((photo.width, photo.height), (w, h));
+    final mask = await pipeline.segment(c, box, skin);
+    expect(mask.iou(truth()), greaterThan(0.93));
+  });
+
+  test('損壞的 RAW 檔案不會被當成照片', () {
+    for (final bytes in [
+      Uint8List(5),
+      Uint8List(40),
+      Uint8List.fromList([...'HLIN'.codeUnits, 9, 0, 0, 0, 9, 0, 0, 0, 1]),
+    ]) {
+      expect(() => CaptureFrame.fromRaw(bytes), throwsFormatException);
+    }
+  });
+
   test('沒有紋理的白紙不會被誤判成手晃動', () {
     img.Image paper(int level, int seed) {
       final noise = Random(seed);
@@ -135,9 +202,9 @@ void main() {
     }
 
     final c = processCapture(
-      torch: [paper(200, 1), paper(200, 2), paper(200, 3)],
-      ambientBefore: [paper(60, 4)],
-      ambientAfter: [paper(60, 5)],
+      torch: frames([paper(200, 1), paper(200, 2), paper(200, 3)]),
+      ambientBefore: frames([paper(60, 4)]),
+      ambientAfter: frames([paper(60, 5)]),
     );
     expect(buildFlatField(c.torchOnly), everyElement(greaterThan(0)));
   });
@@ -150,11 +217,11 @@ void main() {
   test('拍攝途中光線改變要求重拍', () {
     expect(
       () => processCapture(
-        torch: [scene(torch: true)],
-        ambientBefore: [scene(torch: false)],
-        ambientAfter: [
+        torch: frames([scene(torch: true)]),
+        ambientBefore: frames([scene(torch: false)]),
+        ambientAfter: frames([
           scene(torch: false, ambient: [0.5, 0.5, 0.5])
-        ],
+        ]),
       ),
       retake(RetakeReason.lightChanged),
     );

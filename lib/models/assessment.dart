@@ -17,6 +17,9 @@ class WoundCase {
   /// 健康皮膚的基準膚色（線性 RGB）。還沒拍基準照時是 null。
   final Rgb? baselineSkin;
 
+  /// 拍基準照時的顏色處理方式，跟之後的照片不同就要重拍基準照。
+  final String baselineColorId;
+
   /// 使用者略過顏色檢查，自行確認是皮膚。
   final bool baselineForced;
 
@@ -27,6 +30,7 @@ class WoundCase {
     this.injuredOn,
     this.type,
     this.baselineSkin,
+    this.baselineColorId = 'jpeg',
     this.baselineForced = false,
   });
 
@@ -37,6 +41,7 @@ class WoundCase {
     DateTime? injuredOn,
     WoundType? type,
     Rgb? baselineSkin,
+    String? baselineColorId,
     bool? baselineForced,
   }) =>
       WoundCase(
@@ -46,6 +51,7 @@ class WoundCase {
         injuredOn: injuredOn ?? this.injuredOn,
         type: type ?? this.type,
         baselineSkin: baselineSkin ?? this.baselineSkin,
+        baselineColorId: baselineColorId ?? this.baselineColorId,
         baselineForced: baselineForced ?? this.baselineForced,
       );
 }

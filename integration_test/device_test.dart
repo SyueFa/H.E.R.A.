@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hera/imaging/pixel_mask.dart';
+import 'package:hera/imaging/torch_capture.dart';
 import 'package:hera/services/android_capture_service.dart';
 import 'package:hera/services/sam_segmenter.dart';
 import 'package:image/image.dart' as img;
@@ -16,25 +17,38 @@ void main() {
     final capabilities = await CameraCapabilities.load();
     debugPrint('${capabilities.features} ${capabilities.distance}');
 
-    final camera = AndroidCaptureService();
-    for (var round = 0; round < 2; round++) {
-      await camera.open();
-      await tester.pumpWidget(Directionality(
-          textDirection: TextDirection.ltr,
-          child: Center(child: camera.preview())));
-      await tester.pump(const Duration(seconds: 1));
+    for (final raw in [true, false]) {
+      final camera = AndroidCaptureService(raw: raw);
+      for (var round = 0; round < 2; round++) {
+        await camera.open();
+        await tester.pumpWidget(Directionality(
+            textDirection: TextDirection.ltr,
+            child: Center(child: camera.preview())));
+        await tester.pump(const Duration(seconds: 1));
 
-      final shots = await camera.capture();
-      expect(shots.torch, hasLength(3));
-      expect(shots.ambientBefore, hasLength(2));
-      expect(shots.ambientAfter, hasLength(1));
-      for (final path in shots.all) {
-        final photo = img.decodeJpg(await File(path).readAsBytes())!;
-        expect(img.bakeOrientation(photo).height,
-            greaterThan(img.bakeOrientation(photo).width));
-        await File(path).delete();
+        final watch = Stopwatch()..start();
+        final shots = await camera.capture(resetColor: round == 0);
+        debugPrint('raw=${shots.raw} ${watch.elapsedMilliseconds} ms');
+        expect(shots.raw, raw && capabilities.features['RAW 照片']!);
+        expect(shots.torch, hasLength(3));
+        expect(shots.ambientBefore, hasLength(2));
+        expect(shots.ambientAfter, hasLength(1));
+        for (final path in shots.all) {
+          final bytes = await File(path).readAsBytes();
+          final int width, height;
+          if (shots.raw) {
+            final image = CaptureFrame.fromRaw(bytes).image;
+            (width, height) = (image.width, image.height);
+            expect(image.meanLuminance, inExclusiveRange(0.0, 4.0));
+          } else {
+            final image = img.bakeOrientation(img.decodeJpg(bytes)!);
+            (width, height) = (image.width, image.height);
+          }
+          expect(height, greaterThan(width));
+          await File(path).delete();
+        }
+        await camera.close();
       }
-      await camera.close();
     }
   });
 

@@ -270,6 +270,7 @@ void main() {
     };
     final shots = AndroidCaptureService.parseShots(full);
     expect(shots.all, ['b', 't', 'a']);
+    expect((shots.raw, shots.colorId), (false, CaptureShots.jpegColor));
     expect(shots.geometry!.distanceCm, 20);
     expect(shots.geometry!.distanceCalibrated, false);
     for (final key in ['distanceCm', 'focalLengthMm', 'sensorLongSideMm']) {

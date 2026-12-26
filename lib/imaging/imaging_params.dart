@@ -6,6 +6,11 @@ abstract final class ImagingParams {
   /// 分析用影像的長邊像素數。再大只會變慢，傷口邊界不會更準。
   static const workingLongSide = 800;
 
+  // RAW 顯影後的亮度調整：讓較亮的像素落在固定亮度，才能沿用同一組門檻
+  static const rawExposurePercentile = 0.95;
+  static const rawExposureTarget = 0.7;
+  static const rawMaxGain = 8.0;
+
   // 反光與截斷
   static const saturatedLevel = 250;
   static const glareMinValue = 0.88;

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../imaging/imaging_params.dart';
 import '../imaging/pixel_mask.dart';
@@ -47,20 +48,31 @@ class FollowUpFlow {
     if (current == null || current.baselineSkin != null) return current;
     final flatField = await store.getFlatField();
     if (!context.mounted) return null;
+    return _captureBaseline(context, current, flatField);
+  }
 
-    final base = current;
+  Future<WoundCase?> _captureBaseline(
+    BuildContext context,
+    WoundCase base,
+    Float32List? flatField, {
+    String notice = '',
+  }) {
     return _push<WoundCase>(
       context,
       CaptureScreen<WoundCase>(
         title: '拍健康皮膚',
-        hint: '把框對準傷口旁邊的健康皮膚，避開毛髮和痣。\n$_hint',
+        hint: '$notice把框對準傷口旁邊的健康皮膚，避開毛髮和痣。\n$_hint',
         showCenterFrame: true,
         flatField: flatField,
         skippable: const {RetakeReason.notSkin, RetakeReason.skinUneven},
         onCaptured: (capture, {required force}) async {
           final skin = await _pipeline.baselineSkin(capture, force: force);
           final updated =
-              base.copyWith(baselineSkin: skin, baselineForced: force);
+              base.copyWith(
+            baselineSkin: skin,
+            baselineColorId: capture.colorId,
+            baselineForced: force,
+          );
           await store.saveCase(updated);
           return updated;
         },
@@ -69,7 +81,7 @@ class FollowUpFlow {
   }
 
   Future<void> run(BuildContext context, WoundCase selected) async {
-    final wound = await prepare(context, selected);
+    var wound = await prepare(context, selected);
     if (wound == null || !wound.isReady) return;
     final flatField = await store.getFlatField();
     final history = await store.getAssessments(wound.id);
@@ -85,6 +97,11 @@ class FollowUpFlow {
       ),
     );
     if (capture == null || !context.mounted) return;
+    if (capture.colorId != wound.baselineColorId) {
+      wound = await _captureBaseline(context, wound, flatField,
+          notice: '相機設定改變了，請重拍一次健康皮膚。\n');
+      if (wound == null || !context.mounted) return;
+    }
 
     try {
       final assessment = await _analyze(context, wound, capture, history);
@@ -208,7 +225,7 @@ class FollowUpFlow {
       measurement: measurement,
       symptoms: symptoms,
       caveats: {
-        Caveat.approximateColor,
+        if (!capture.raw) Caveat.approximateColor,
         if (!capture.result.flatFieldApplied) Caveat.noFlatField,
         if (wound.baselineForced) Caveat.forcedBaseline,
         if (measured.area.cm2 == null)
