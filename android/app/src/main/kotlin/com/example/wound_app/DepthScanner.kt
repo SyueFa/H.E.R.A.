@@ -76,9 +76,17 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             } catch (e: Exception) {
                 val cause = if (e is ExecutionException) e.cause ?: e else e
                 val code = (cause as? ScanError)?.code ?: "depth"
-                main.post { result.error(code, cause.message ?: cause.toString(), null) }
+                main.post { result.error(code, describe(cause), null) }
             }
         }
+    }
+
+    /** ARCore 的例外多半沒有說明文字，改成看得懂的訊息。 */
+    private fun describe(e: Throwable): String = when {
+        e is ScanError -> e.message!!
+        e.javaClass.name.startsWith("com.google.ar") ->
+            "AR 服務無法使用，請更新 Google Play 的 AR 服務後再試（${e.javaClass.simpleName}）"
+        else -> e.message ?: e.toString()
     }
 
     /** 第一次查詢可能要等 ARCore 確認裝置，最多等 5 秒。 */
@@ -171,7 +179,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
             } catch (e: Exception) {
                 if (!ready.completeExceptionally(e)) {
                     request.getAndSet(null)?.completeExceptionally(e)
-                    main.post { channel.invokeMethod("failed", e.message ?: e.toString()) }
+                    main.post { channel.invokeMethod("failed", describe(e)) }
                 }
             } finally {
                 request.getAndSet(null)?.completeExceptionally(ScanError("depth", "掃描已經結束"))
