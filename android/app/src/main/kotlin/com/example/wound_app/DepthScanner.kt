@@ -53,7 +53,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "supported" -> background(result) { availability().isSupported }
-            "open" -> background(result) { open() }
+            "open" -> background(result) { open(call.argument<Boolean>("depth") ?: true) }
             "snap" -> background(result) {
                 (scan ?: throw ScanError("depth", "掃描還沒開始")).snap()
             }
@@ -100,7 +100,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         return value
     }
 
-    private fun open(): Map<String, Any> {
+    /** [depth] 只有測試時會是 false：模擬器沒有深度，但其他步驟仍然可以檢查。 */
+    private fun open(depth: Boolean): Map<String, Any> {
         close()
         if (activity.checkSelfPermission(Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED
@@ -118,7 +119,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         if (installed.get(10, TimeUnit.SECONDS) != ArCoreApk.InstallStatus.INSTALLED) {
             throw ScanError("install", "請先安裝 Google Play 的 AR 服務，裝好後再試一次")
         }
-        val started = Scan()
+        val started = Scan(depth)
         scan = started
         try {
             started.start()
@@ -135,7 +136,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
     }
 
     /** 一次掃描。ARCore 與 OpenGL 都只在 [thread] 上使用。 */
-    private inner class Scan {
+    private inner class Scan(private val depth: Boolean) {
         private val entry = main.createTexture(textures)
         private val ready = CompletableFuture<Unit>()
         private val request = AtomicReference<CompletableFuture<Map<String, Any>>?>()
@@ -190,7 +191,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         }
 
         private fun configure(s: Session) {
-            val mode = listOf(Config.DepthMode.RAW_DEPTH_ONLY, Config.DepthMode.AUTOMATIC)
+            val mode = if (!depth) Config.DepthMode.DISABLED
+            else listOf(Config.DepthMode.RAW_DEPTH_ONLY, Config.DepthMode.AUTOMATIC)
                 .firstOrNull { s.isDepthModeSupported(it) }
                 ?: throw ScanError("unsupported", "這支手機的 ARCore 不支援深度")
             // 傷口在畫面裡很小，選解析度最高的相機影像。
@@ -243,9 +245,9 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         private fun notReady() = ScanError("notReady", "還沒量到深度，請慢慢左右移動手機")
 
         private fun capture(s: Session, frame: Frame): Map<String, Any> {
-            if (frame.camera.trackingState != TrackingState.TRACKING) throw notReady()
-            val points = depthPoints(frame)
-            if (points.isEmpty()) throw notReady()
+            if (depth && frame.camera.trackingState != TrackingState.TRACKING) throw notReady()
+            val points = if (depth) depthPoints(frame) else FloatArray(0)
+            if (depth && points.isEmpty()) throw notReady()
             val lens = frame.camera.imageIntrinsics
             val rotation = (activity.getSystemService(CameraManager::class.java))
                 .getCameraCharacteristics(s.cameraConfig.cameraId)

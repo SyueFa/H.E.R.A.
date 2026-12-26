@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hera/services/capture_service.dart';
@@ -7,37 +8,68 @@ import 'package:integration_test/integration_test.dart';
 
 /// 在裝了 ARCore 的 Android 模擬器或實機上執行，要先授予相機權限。
 ///
-/// 模擬器的鏡頭不會動，不一定有深度；這裡主要檢查開啟、畫面更新、
-/// 拍攝與重新開啟都不會壞掉。
+/// 模擬器不支援深度，所以這裡檢查深度以外的每個步驟。
+/// 深度與面積的準確度只能在實機上驗證。
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('AR 掃描能開啟、更新狀態、重新開啟', (tester) async {
+  testWidgets('沒有深度的裝置會說明原因，有深度就能開啟', (tester) async {
     expect(await DepthScanner.isSupported(), true);
+    final scanner = DepthScanner();
+    try {
+      await scanner.open();
+      debugPrint('這個裝置支援深度');
+    } on CaptureException catch (e) {
+      expect(e.message, contains('不支援深度'));
+    }
+    await scanner.close();
+  });
+
+  testWidgets('AR 畫面會更新，能拍照並重新開啟', (tester) async {
     for (var round = 0; round < 2; round++) {
       final scanner = DepthScanner();
       var updates = 0;
       scanner.state.addListener(() => updates++);
-      final preview = await scanner.open();
+      final preview = await scanner.open(depth: false);
+      final key = GlobalKey();
       await tester.pumpWidget(Center(
+        child: RepaintBoundary(
+          key: key,
           child: AspectRatio(
               aspectRatio: preview.aspect,
-              child: Texture(textureId: preview.textureId))));
-      for (var i = 0; i < 40 && scanner.state.value.points < 20; i++) {
+              child: Texture(textureId: preview.textureId)),
+        ),
+      ));
+      for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 500));
       }
-      debugPrint('AR 狀態 ${scanner.state.value}，更新 $updates 次');
       expect(scanner.failure.value, isNull);
-      try {
-        final photo = await scanner.snap();
-        final image = img.decodeJpg(photo.photo)!;
-        expect((image.width, image.height), (photo.width, photo.height));
-        debugPrint('AR 深度點 ${photo.points.length ~/ 3}');
-      } on CaptureException catch (e) {
-        debugPrint('AR 沒有深度：${e.message}');
-        expect(e.message, contains('還沒量到深度'));
-      }
+
+      final photo = await scanner.snap();
+      final image = img.decodeJpg(photo.photo)!;
+      expect((image.width, image.height), (photo.width, photo.height));
+      expect(colors(image), greaterThan(20), reason: '照片不能是單一顏色');
+      expect(photo.fx, greaterThan(0));
+      expect(photo.cx, closeTo(photo.width / 2, photo.width * 0.2));
+      expect(photo.cy, closeTo(photo.height / 2, photo.height * 0.2));
+
+      final boundary =
+          key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final shown = await boundary.toImage();
+      final raw = (await shown.toByteData())!;
+      final screen = img.Image.fromBytes(
+          width: shown.width, height: shown.height,
+          bytes: raw.buffer, numChannels: 4);
+      debugPrint('AR 狀態更新 $updates 次，照片 ${photo.width}×${photo.height}，'
+          '預覽顏色數 ${colors(screen)}');
+      expect(colors(screen), greaterThan(20), reason: '預覽不能是空白');
       await scanner.close();
     }
   });
 }
+
+/// 粗略的顏色數量，用來分辨有沒有畫面。
+int colors(img.Image image) => {
+      for (final p in image)
+        (p.r ~/ 16) * 256 + (p.g ~/ 16) * 16 + p.b ~/ 16,
+    }.length;
