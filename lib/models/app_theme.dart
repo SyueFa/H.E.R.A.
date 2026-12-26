@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'healing_status.dart';
 
 /// 集中管理的設計 token，對應線框稿定下的視覺語言：
@@ -34,7 +33,10 @@ class AppTheme {
     FontWeight fontWeight = FontWeight.w600,
     Color? color,
   }) =>
-      GoogleFonts.jetBrainsMono(
+      TextStyle(
+        // 用系統內建字型，不連網下載。
+        fontFamily: 'monospace',
+        fontFamilyFallback: const ['Menlo', 'Courier'],
         fontSize: fontSize,
         fontWeight: fontWeight,
         color: color ?? ink,
@@ -45,7 +47,6 @@ class AppTheme {
       useMaterial3: true,
       scaffoldBackgroundColor: bg,
       colorScheme: ColorScheme.fromSeed(seedColor: blue, primary: blue),
-      textTheme: GoogleFonts.notoSansTcTextTheme(),
       appBarTheme: const AppBarTheme(
         backgroundColor: card,
         foregroundColor: ink,
