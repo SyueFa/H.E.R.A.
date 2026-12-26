@@ -62,7 +62,7 @@ class _BoxSelectScreenState extends State<BoxSelectScreen> {
               child: Text(
                 widget.detected.length > 1
                     ? '找到多個傷口，點選要追蹤的那一個，或自己拖曳畫框。'
-                    : '用手指拖曳畫框，把整個傷口框進去，四周留一點健康皮膚。',
+                    : '用手指拖曳畫框，框住整個傷口，框邊盡量貼近傷口邊緣。',
                 textAlign: TextAlign.center,
               ),
             ),

@@ -17,6 +17,7 @@ import 'package:hera/screens/mask_edit_screen.dart';
 import 'package:hera/screens/symptom_screen.dart';
 import 'package:hera/services/assessment_store.dart';
 import 'package:hera/services/capture_service.dart';
+import 'package:hera/services/sam_segmenter.dart';
 import 'package:hera/services/wound_detector.dart';
 import 'package:hera/services/wound_pipeline.dart';
 import 'package:image/image.dart' as img;
@@ -137,12 +138,87 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('範圍正確，下一步'));
     await tester.pumpAndSettle();
-    final mask = results.single! as PixelMask;
+    final mask = (results.single! as MaskEditResult).mask;
     expect(mask.at(20, 20), false);
     expect(mask.at(75, 100), true);
     expect(mask.at(50, 50), false);
     expect(mask.at(41, 41), true);
     expect(auto.at(50, 50), true, reason: '不能改到自動結果');
+  });
+
+  testWidgets('點選提示重新切割時保留筆刷修正，復原會連提示點一起退回',
+      (tester) async {
+    PixelMask block(int left, int right) {
+      final m = PixelMask(90, 120);
+      for (var y = 40; y < 60; y++) {
+        for (var x = left; x < right; x++) {
+          m.set(x, y, true);
+        }
+      }
+      return m;
+    }
+
+    final calls = <List<SamPoint>>[];
+    final results = await open(
+      tester,
+      MaskEditScreen(
+        photo: photo,
+        automatic: block(30, 50),
+        refine: (points) async {
+          calls.add(points);
+          return block(30, 50 + 10 * points.length);
+        },
+      ),
+    );
+    final area = tester.getRect(find.byKey(const Key('mask-canvas')));
+    Offset at(double x, double y) =>
+        area.topLeft + Offset(x, y) * (area.width / 90);
+
+    await tester.tap(find.text('補上'));
+    await tester.pump();
+    await tester.tapAt(at(20, 100));
+    await tester.pump();
+    await tester.tap(find.text('不是'));
+    await tester.pump();
+    for (var i = 0; i < 2; i++) {
+      await tester.tapAt(at(70, 50));
+      await tester.pump();
+      await tester.pump();
+    }
+    expect(calls.last.length, 2);
+    expect(calls.last.last.isWound, false);
+    expect(calls.last.last.x, closeTo(70, 0.5));
+
+    await tester.tap(find.byTooltip('復原'));
+    await tester.pump();
+    await tester.tap(find.text('範圍正確，下一步'));
+    await tester.pumpAndSettle();
+    final result = results.single! as MaskEditResult;
+    expect(result.points.length, 1);
+    expect(result.mask.at(55, 50), true);
+    expect(result.mask.at(65, 50), false);
+    expect(result.mask.at(20, 100), true, reason: '筆刷修正要保留');
+  });
+
+  test('SAM 輸入靠左上放置，輸出正確對回照片座標', () {
+    final source = img.Image(width: 400, height: 800);
+    img.fill(source, color: img.ColorRgb8(10, 20, 30));
+    final input = SamSegmenter.prepareInput(img.encodePng(source));
+    const plane = 1024 * 1024;
+    expect([input[0], input[plane], input[2 * plane]], [10, 20, 30]);
+    expect(input[511], 10);
+    expect(input[512], 0, reason: '右側補零');
+
+    // 分數圖中 x 32～64、y 64～128 是傷口，對應照片的 100～200、200～400。
+    final scores = List<double>.generate(256 * 256, (i) {
+      final x = i % 256, y = i ~/ 256;
+      return x >= 32 && x < 64 && y >= 64 && y < 128 ? 5 : -5;
+    });
+    final mask = SamSegmenter.toMask(scores, 400, 800);
+    expect(mask.count, closeTo(100 * 200, 400));
+    expect(mask.at(150, 300), true);
+    expect(mask.at(95, 300), false);
+    expect(mask.at(205, 300), false);
   });
 
   testWidgets('紀錄很多時歷史頁不會超出畫面', (tester) async {

@@ -33,6 +33,10 @@ abstract final class ImagingParams {
   static const deltaEMax = 20.0;
   static const maxSkinShiftDeltaE = 12.0;
   static const minRingPixels = 50;
+  static const minPartRatio = 0.10;
+
+  /// SAM 與 ΔE 的重疊低於這個值時，請使用者特別確認。
+  static const minMethodAgreement = 0.40;
 
   // 組織分類（跟健康皮膚比較的相對值）
   static const maskInset = 2;

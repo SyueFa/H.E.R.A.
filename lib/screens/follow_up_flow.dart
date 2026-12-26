@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../imaging/imaging_params.dart';
 import '../imaging/pixel_mask.dart';
 import '../imaging/torch_capture.dart';
 import '../models/assessment.dart';
@@ -7,6 +9,7 @@ import '../models/questionnaire.dart';
 import '../services/assessment_store.dart';
 import '../services/healing_assessor.dart';
 import '../services/photo_storage_service.dart';
+import '../services/sam_segmenter.dart';
 import '../services/wound_detector.dart';
 import '../services/wound_pipeline.dart';
 import 'box_select_screen.dart';
@@ -21,10 +24,15 @@ import 'symptom_screen.dart';
 class FollowUpFlow {
   final AssessmentStore store;
   final WoundDetector detector;
+  final SamSegmenter sam;
   static const _pipeline = WoundPipeline();
   static const _hint = '鏡頭距離約 20 公分、正對拍攝。補光燈會自動開關，請拿穩不要動。';
 
-  const FollowUpFlow({required this.store, required this.detector});
+  const FollowUpFlow({
+    required this.store,
+    required this.detector,
+    required this.sam,
+  });
 
   Future<T?> _push<T>(BuildContext context, Widget screen) =>
       Navigator.push<T>(context, MaterialPageRoute(builder: (_) => screen));
@@ -95,8 +103,23 @@ class FollowUpFlow {
     ProcessedCapture capture,
     List<Assessment> history,
   ) async {
-    final detected =
-        await _detect(capture);
+    // 使用者畫框的時候就先編碼照片，之後比較不用等。
+    final encoding = _encode(capture);
+    try {
+      return await _analyzeWith(context, wound, capture, history, encoding);
+    } finally {
+      await (await encoding)?.dispose();
+    }
+  }
+
+  Future<Assessment?> _analyzeWith(
+    BuildContext context,
+    WoundCase wound,
+    ProcessedCapture capture,
+    List<Assessment> history,
+    Future<SamImage?> encoding,
+  ) async {
+    final detected = await _detect(capture);
     if (!context.mounted) return null;
     final box = await _push<PixelRect>(
       context,
@@ -109,28 +132,42 @@ class FollowUpFlow {
     );
     if (box == null || !context.mounted) return null;
 
-    PixelMask automatic;
-    String? notice;
+    PixelMask? byColor;
     try {
-      automatic = await _pipeline.segment(capture, box, wound.baselineSkin!);
+      byColor = await _pipeline.segment(capture, box, wound.baselineSkin!);
     } on RetakeException catch (e) {
       if (e.reason != RetakeReason.noWound) rethrow;
-      // 找不到就交給使用者自己塗，不能把整個框當成傷口。
-      automatic = PixelMask(capture.width, capture.height);
-      notice = '自動找不到傷口邊界，請用筆刷塗出傷口範圍。';
     }
+    final samImage = await encoding;
+    final bySam = await _segmentBySam(samImage, box);
+    String? notice;
+    if (bySam == null && byColor == null) {
+      notice = '自動找不到傷口邊界，請用筆刷塗出傷口範圍。';
+    } else if (bySam != null &&
+        (byColor == null ||
+            bySam.iou(byColor) < ImagingParams.minMethodAgreement)) {
+      notice = '兩種判斷方法的結果差很多，請特別確認藍色範圍對不對。';
+    }
+    // 都找不到就給空白範圍讓使用者塗，不能把整個框當成傷口。
+    final automatic =
+        bySam ?? byColor ?? PixelMask(capture.width, capture.height);
     final previous = await _previousMask(history, capture);
     if (!context.mounted) return null;
-    final mask = await _push<PixelMask>(
+    final edited = await _push<MaskEditResult>(
       context,
       MaskEditScreen(
         photo: capture.photo,
         automatic: automatic,
         previous: previous,
         notice: notice,
+        alternative: bySam == null ? null : byColor,
+        refine: bySam == null
+            ? null
+            : (points) => samImage!.segment(box, points),
       ),
     );
-    if (mask == null) return null;
+    if (edited == null) return null;
+    final mask = edited.mask;
     final measured =
         await _pipeline.measure(capture, box, wound.baselineSkin!, mask);
     if (!context.mounted) return null;
@@ -151,6 +188,20 @@ class FollowUpFlow {
     );
     final id = now.microsecondsSinceEpoch.toString();
     final photos = PhotoStorageService();
+    // 自動結果與修正紀錄留在手機上，之後用來調整門檻。
+    if (bySam != null) await photos.save('${id}_sam.png', encodeMask(bySam));
+    if (byColor != null) {
+      await photos.save('${id}_color.png', encodeMask(byColor));
+    }
+    await photos.save(
+      '${id}_prompt.json',
+      utf8.encode(jsonEncode({
+        'box': [box.left, box.top, box.right, box.bottom],
+        'points': [
+          for (final p in edited.points) [p.x, p.y, p.isWound ? 1 : 0],
+        ],
+      })),
+    );
     final assessment = Assessment(
       id: id,
       caseId: wound.id,
@@ -181,6 +232,24 @@ class FollowUpFlow {
       return await detector.detect(c.photo, c.width, c.height);
     } catch (_) {
       return const [];
+    }
+  }
+
+  /// SAM 載入或執行失敗時退回只用 ΔE，不中斷流程。
+  Future<SamImage?> _encode(ProcessedCapture c) async {
+    try {
+      return await sam.encode(c.photo, c.width, c.height);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<PixelMask?> _segmentBySam(SamImage? image, PixelRect box) async {
+    try {
+      final mask = await image?.segment(box);
+      return mask == null || mask.count == 0 ? null : mask;
+    } catch (_) {
+      return null;
     }
   }
 
