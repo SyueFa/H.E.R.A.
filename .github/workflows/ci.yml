@@ -57,11 +57,24 @@ jobs:
         run: cd android && ./gradlew :app:testDebugUnitTest
 
   device:
-    name: Android 模擬器測試
+    name: Android 模擬器測試（${{ matrix.name }}）
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 相機與 SAM
+            test: device_test
+            camera: emulated
+            api: 34
+          - name: AR
+            test: ar_test
+            camera: virtualscene
+            # ARCore 認不得較新映像檔的相機編號。
+            api: 30
     env:
-      SYSTEM_IMAGE: system-images;android-34;google_apis;x86_64
+      SYSTEM_IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -85,7 +98,7 @@ jobs:
           echo no | "$tools/avdmanager" create avd -n test -k "$SYSTEM_IMAGE" -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio \
             -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
-            -camera-back emulated > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -camera-back ${{ matrix.camera }} > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           for _ in $(seq 1 150); do
             kill -0 "$emulator_pid" || exit 1
@@ -94,17 +107,23 @@ jobs:
             sleep 4
           done
           exit 1
+      - name: 安裝 ARCore
+        if: matrix.test == 'ar_test'
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/arcore.apk" \
+            https://github.com/google-ar/arcore-android-sdk/releases/download/1.58.0/Google_Play_Services_for_AR_1.58.0_x86_for_emulator.apk
+          "$ANDROID_HOME/platform-tools/adb" install -r "$RUNNER_TEMP/arcore.apk"
       - name: 編譯並安裝
         run: |
           for delay in 45 90 0; do
             flutter build apk --debug --target-platform android-x64 \
-              -t integration_test/device_test.dart && break
+              -t integration_test/${{ matrix.test }}.dart && break
             sleep "$delay"
           done
           "$ANDROID_HOME/platform-tools/adb" install -g build/app/outputs/flutter-apk/app-debug.apk
       - name: 執行測試
         run: |
-          flutter test integration_test/device_test.dart -d emulator-5554 &
+          flutter test integration_test/${{ matrix.test }}.dart -d emulator-5554 &
           test_pid=$!
           # flutter test 會重新安裝 App，安裝後再補授予一次相機權限。
           for _ in $(seq 1 200); do
@@ -113,11 +132,14 @@ jobs:
             sleep 2
           done
           wait "$test_pid"
+      - name: 顯示 AR 鏡頭數值
+        if: matrix.test == 'ar_test' && !cancelled()
+        run: timeout 60 "$ANDROID_HOME/platform-tools/adb" logcat -d -s wound-depth || true
       - name: 失敗時顯示裝置紀錄
         if: failure()
         run: |
           tail -30 "$RUNNER_TEMP/emulator.log"
-          timeout 60 "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE 'wound|camera|flutter|onnx|AndroidRuntime' | tail -150
+          timeout 60 "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE 'wound|camera|flutter|onnx|arcore|tango|AndroidRuntime' | tail -150
 
   ios:
     name: 編譯 iOS

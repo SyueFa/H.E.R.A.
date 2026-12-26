@@ -17,9 +17,30 @@ String formatArea(Measurement m) => m.area.cm2 != null
     ? '${m.area.cm2!.toStringAsFixed(2)} cm²'
     : '${m.area.pixels} 像素';
 
-class ResultScreen extends StatelessWidget {
+class ResultScreen extends StatefulWidget {
   final Assessment assessment;
-  const ResultScreen({super.key, required this.assessment});
+
+  /// 用 AR 量大小，回傳平方公分。不支援時是 null，不顯示按鈕。
+  final Future<double?> Function(BuildContext context)? onScan;
+  const ResultScreen({super.key, required this.assessment, this.onScan});
+
+  @override
+  State<ResultScreen> createState() => _ResultScreenState();
+}
+
+class _ResultScreenState extends State<ResultScreen> {
+  late double? _depthCm2 = widget.assessment.depthCm2;
+  bool _scanning = false;
+
+  Future<void> _scan() async {
+    setState(() => _scanning = true);
+    try {
+      final cm2 = await widget.onScan!(context);
+      if (cm2 != null && mounted) setState(() => _depthCm2 = cm2);
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
 
   static const _advice = {
     HealingStatus.good: '傷口正在好轉，維持目前的照護並繼續追蹤。',
@@ -29,7 +50,7 @@ class ResultScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final a = assessment;
+    final a = widget.assessment;
     final style = StatusStyle.of(a.status);
     return Scaffold(
       appBar: AppBar(title: const Text('判讀結果')),
@@ -58,6 +79,18 @@ class ResultScreen extends StatelessWidget {
           for (final r in a.reasons) Text('• $r'),
           _section('面積'),
           Text(formatArea(a.measurement), style: AppTheme.mono(fontSize: 18)),
+          if (_depthCm2 != null)
+            Text('AR 量測：${_depthCm2!.toStringAsFixed(2)} cm²'
+                '（實驗值，準確度還沒驗證，不影響燈號）'),
+          if (widget.onScan != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _scanning ? null : _scan,
+                icon: const Icon(Icons.straighten),
+                label: Text(_depthCm2 == null ? '用 AR 量大小（測試中）' : '重新用 AR 量'),
+              ),
+            ),
           _section('傷口表面顏色'),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),

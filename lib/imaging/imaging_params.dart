@@ -43,6 +43,11 @@ abstract final class ImagingParams {
   /// SAM 與 ΔE 的重疊低於這個值時，請使用者特別確認。
   static const minMethodAgreement = 0.40;
 
+  // ARCore 深度面積
+  static const depthRingRatio = 0.75;
+  static const minDepthPoints = 20;
+  static const maxDepthResidual = 0.03;
+
   // 組織分類（跟健康皮膚比較的相對值）
   static const maskInset = 2;
   static const darkValueRatio = 0.45;
