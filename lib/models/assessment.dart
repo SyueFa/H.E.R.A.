@@ -38,6 +38,7 @@ class WoundCase {
       injuredOn != null && type != null && baselineSkin != null;
 
   WoundCase copyWith({
+    String? label,
     DateTime? injuredOn,
     WoundType? type,
     Rgb? baselineSkin,
@@ -46,7 +47,7 @@ class WoundCase {
   }) =>
       WoundCase(
         id: id,
-        label: label,
+        label: label ?? this.label,
         createdAt: createdAt,
         injuredOn: injuredOn ?? this.injuredOn,
         type: type ?? this.type,

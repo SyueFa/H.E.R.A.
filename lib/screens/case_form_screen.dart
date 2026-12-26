@@ -52,15 +52,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     setState(() => _saving = true);
     final now = DateTime.now();
     final base = widget.existing;
-    final result = WoundCase(
-      id: base?.id ?? now.microsecondsSinceEpoch.toString(),
-      label: _label.text.trim(),
-      createdAt: base?.createdAt ?? now,
-      injuredOn: _injuredOn,
-      type: _type,
-      baselineSkin: base?.baselineSkin,
-      baselineForced: base?.baselineForced ?? false,
-    );
+    final result = (base ??
+            WoundCase(
+              id: now.microsecondsSinceEpoch.toString(),
+              label: '',
+              createdAt: now,
+            ))
+        .copyWith(
+            label: _label.text.trim(), injuredOn: _injuredOn, type: _type);
     try {
       await widget.store.saveCase(result);
       if (mounted) Navigator.pop(context, result);

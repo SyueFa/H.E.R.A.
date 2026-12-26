@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
 import '../services/assessment_store.dart';
+import '../services/reminder_service.dart';
 import '../services/sam_segmenter.dart';
 import '../services/wound_detector.dart';
 import 'follow_up_flow.dart';
@@ -22,7 +23,15 @@ class _RootShellState extends State<RootShell> {
   final _sam = SamSegmenter();
   late final _flow =
       FollowUpFlow(store: _store, detector: _detector, sam: _sam);
+  late final _reminders = ReminderService(_store);
   int _tabIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 時區可能改變，開啟時重排一次。失敗不影響其他功能。
+    _reminders.sync().ignore();
+  }
 
   @override
   void dispose() {
@@ -34,8 +43,8 @@ class _RootShellState extends State<RootShell> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      HomeScreen(store: _store, flow: _flow),
-      SettingsScreen(store: _store),
+      HomeScreen(store: _store, flow: _flow, reminders: _reminders),
+      SettingsScreen(store: _store, reminders: _reminders),
     ];
 
     return Scaffold(

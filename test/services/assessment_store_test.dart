@@ -70,6 +70,66 @@ void main() {
     expect(a.maskPath, isNull);
   });
 
+  test('提醒與擦藥紀錄各自屬於自己的傷口', () async {
+    final store = AssessmentStore();
+    for (final (id, day) in [('a', 1), ('b', 2)]) {
+      await store.saveCase(
+          WoundCase(id: id, label: '傷口$id', createdAt: DateTime(2026, 1, day)));
+    }
+    await store.saveReminders('a', [540, 1260]);
+    await store.saveReminders('b', [540]);
+    await store.saveReminders('a', [540]);
+    expect(await store.getReminders(), [
+      (caseId: 'a', label: '傷口a', minutes: 540),
+      (caseId: 'b', label: '傷口b', minutes: 540),
+    ]);
+
+    final first = DateTime(2026, 1, 3, 9), second = DateTime(2026, 1, 3, 21);
+    await store.addCareLog('a', first);
+    await store.addCareLog('a', second);
+    expect(await store.getCareLog('a'), [second, first]);
+    await store.removeCareLog('a', second);
+    expect(await store.getCareLog('a'), [first]);
+    expect(await store.getCareLog('b'), isEmpty);
+  });
+
+  test('刪除檔案時只刪自己的紀錄與照片', () async {
+    final store = AssessmentStore();
+    final photos = Directory(p.join(docs.path, 'wound_photos'))..createSync();
+    for (final id in ['1', '12']) {
+      await store.saveCase(
+          WoundCase(id: 'case$id', label: id, createdAt: DateTime(2026)));
+      await store.saveReminders('case$id', [540]);
+      await store.addCareLog('case$id', DateTime(2026));
+      for (final name in ['$id.jpg', '${id}_mask.png', '${id}_prompt.json']) {
+        File(p.join(photos.path, name)).writeAsStringSync('x');
+      }
+      await store.saveAssessment(Assessment(
+        id: id,
+        caseId: 'case$id',
+        measurement: Measurement(
+          capturedAt: DateTime(2026),
+          area: const AreaEstimate(
+              method: AreaMethod.pixels, pixels: 1, cm2: null, reliable: false),
+          tissue: const {},
+        ),
+        symptoms: const {},
+        caveats: const {},
+        status: HealingStatus.stagnant,
+        reasons: const [],
+        photoPath: p.join(photos.path, '$id.jpg'),
+      ));
+    }
+    await store.deleteCase('case1');
+    expect((await store.getCases()).single.id, 'case12');
+    expect(await store.getAssessments('case1'), isEmpty);
+    expect(await store.getAssessments('case12'), hasLength(1));
+    expect((await store.getReminders()).single.caseId, 'case12');
+    expect(await store.getCareLog('case1'), isEmpty);
+    expect(photos.listSync().map((f) => p.basename(f.path)).toSet(),
+        {'12.jpg', '12_mask.png', '12_prompt.json'});
+  });
+
   test('補光分布圖可以重複儲存', () async {
     final store = AssessmentStore();
     expect(await store.getFlatField(), isNull);

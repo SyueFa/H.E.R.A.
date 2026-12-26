@@ -3,6 +3,8 @@ import '../models/app_theme.dart';
 import '../models/assessment.dart';
 import '../models/healing_status.dart';
 import '../services/assessment_store.dart';
+import '../services/reminder_service.dart';
+import 'care_screen.dart';
 import 'follow_up_flow.dart';
 import 'history_screen.dart';
 
@@ -10,8 +12,14 @@ import 'history_screen.dart';
 class HomeScreen extends StatefulWidget {
   final AssessmentStore store;
   final FollowUpFlow flow;
+  final ReminderService reminders;
 
-  const HomeScreen({super.key, required this.store, required this.flow});
+  const HomeScreen({
+    super.key,
+    required this.store,
+    required this.flow,
+    required this.reminders,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -48,6 +56,42 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _then(Future<void> Function() action) async {
     await action();
     await _load();
+  }
+
+  Future<void> _openCare(WoundCase c) => Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => CareScreen(
+              wound: c, store: widget.store, reminders: widget.reminders),
+        ),
+      );
+
+  Future<void> _delete(WoundCase c) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('刪除「${c.label}」？'),
+        content: const Text('所有照片、量測與擦藥紀錄都會從手機刪除，無法復原。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: TextButton.styleFrom(foregroundColor: AppTheme.bad),
+              child: const Text('刪除')),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    try {
+      await widget.store.deleteCase(c.id);
+      await widget.reminders.sync();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('刪除時發生問題：$e')));
+    }
   }
 
   @override
@@ -111,6 +155,16 @@ class _HomeScreenState extends State<HomeScreen> {
               tooltip: '拍攝新紀錄',
               icon: const Icon(Icons.camera_alt, color: AppTheme.blue),
               onPressed: () => _then(() => widget.flow.run(context, c)),
+            ),
+            PopupMenuButton<Future<void> Function()>(
+              tooltip: '更多',
+              onSelected: _then,
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                    value: () => _openCare(c), child: const Text('擦藥提醒與紀錄')),
+                PopupMenuItem(
+                    value: () => _delete(c), child: const Text('刪除檔案')),
+              ],
             ),
           ],
         ),
