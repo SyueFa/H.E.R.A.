@@ -40,10 +40,13 @@ void main() {
               child: Texture(textureId: preview.textureId)),
         ),
       ));
-      for (var i = 0; i < 6; i++) {
+      // 可能要換過幾個相機設定才會開始回報狀態。
+      for (var i = 0; i < 80 && updates == 0; i++) {
         await tester.pump(const Duration(milliseconds: 500));
       }
       expect(scanner.failure.value, isNull);
+      expect(updates, greaterThan(0), reason: '掃描沒有開始');
+      await tester.pump(const Duration(seconds: 1));
 
       final photo = await scanner.snap();
       final image = img.decodeJpg(photo.photo)!;
