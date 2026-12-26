@@ -32,7 +32,6 @@ dependencies:
   fl_chart: ^0.69.0
 
   # 字體
-  google_fonts: ^6.2.1
 
   # 通知
   flutter_local_notifications: ^17.2.2
