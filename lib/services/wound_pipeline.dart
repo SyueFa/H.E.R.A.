@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:image/image.dart' as img;
+import '../imaging/jpeg_metadata.dart';
 import '../imaging/area_estimation.dart';
 import '../imaging/color_math.dart';
 import '../imaging/pixel_mask.dart';
@@ -90,7 +91,9 @@ class WoundPipeline {
           ambientAfter: after,
           flatField: flatField,
         ),
-        img.encodeJpg(jpeg ?? torch.first.image.toSrgbImage(), quality: 90),
+        // 照片會被分享出去，不保留拍攝時間等資料。
+        stripJpegMetadata(img.encodeJpg(
+            jpeg ?? torch.first.image.toSrgbImage(), quality: 90)),
         geometry: shots.geometry,
         raw: shots.raw,
         colorId: shots.colorId,

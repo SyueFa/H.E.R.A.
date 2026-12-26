@@ -38,6 +38,7 @@ dependencies:
   pdf: ^3.11.0
   share_plus: ^13.0.0
   qr: ^3.0.0
+  archive: ^4.0.0
 
   cupertino_icons: ^1.0.8
 

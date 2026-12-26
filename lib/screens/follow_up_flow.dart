@@ -23,6 +23,7 @@ import 'capture_screen.dart';
 import 'case_form_screen.dart';
 import 'depth_scan_screen.dart';
 import 'mask_edit_screen.dart';
+import 'outline_flow.dart';
 import 'result_screen.dart';
 import 'symptom_screen.dart';
 import 'visit_reminder_tile.dart';
@@ -149,31 +150,12 @@ class FollowUpFlow {
       Assessment assessment, List<Assessment> history) async {
     final shot = await _push<DepthPhoto>(context, const DepthScanScreen());
     if (shot == null || !context.mounted) return null;
-    SamImage? image;
     try {
-      final box = await _push<PixelRect>(
-        context,
-        BoxSelectScreen(
-            photo: shot.photo, width: shot.width, height: shot.height),
-      );
-      if (box == null || !context.mounted) return null;
-      image = await _encode(shot.photo, shot.width, shot.height);
-      final automatic = await _segmentBySam(image, box);
-      if (!context.mounted) return null;
-      final edited = await _push<MaskEditResult>(
-        context,
-        MaskEditScreen(
-          photo: shot.photo,
-          automatic: automatic ?? PixelMask(shot.width, shot.height),
-          notice: automatic == null ? '自動找不到傷口邊界，請用筆刷塗出傷口範圍。' : null,
-          refine: automatic == null
-              ? null
-              : (points) => image!.segment(box, points),
-        ),
-      );
-      if (edited == null) return null;
+      final mask = await outlineOnPhoto(
+          context, sam, shot.photo, shot.width, shot.height);
+      if (mask == null) return null;
       final area =
-          await compute((a) => measureDepthArea(a.$1, a.$2), (shot, edited.mask));
+          await compute((a) => measureDepthArea(a.$1, a.$2), (shot, mask));
       final measurement = assessment.measurement.withDepth(area.cm2);
       final verdict = HealingAssessor().assess(
         current: measurement,
@@ -208,8 +190,6 @@ class FollowUpFlow {
       if (context.mounted) _notify(context, e.reason.message);
     } catch (e) {
       if (context.mounted) _notify(context, 'AR 量測失敗：$e');
-    } finally {
-      await image?.dispose();
     }
     return null;
   }

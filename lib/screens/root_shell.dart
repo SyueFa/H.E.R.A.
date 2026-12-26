@@ -47,7 +47,7 @@ class _RootShellState extends State<RootShell> {
   Widget build(BuildContext context) {
     final pages = [
       HomeScreen(store: _store, flow: _flow, reminders: _reminders),
-      SettingsScreen(store: _store, reminders: _reminders),
+      SettingsScreen(store: _store, reminders: _reminders, sam: _sam),
     ];
 
     return Scaffold(
