@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
 import '../services/assessment_store.dart';
 import '../services/reminder_service.dart';
+import '../services/report_service.dart';
 import '../services/sam_segmenter.dart';
 import '../services/wound_detector.dart';
 import 'follow_up_flow.dart';
@@ -31,6 +32,7 @@ class _RootShellState extends State<RootShell> {
     super.initState();
     // 時區可能改變，開啟時重排一次。失敗不影響其他功能。
     _reminders.sync().ignore();
+    ReportService.clear().ignore();
   }
 
   @override
