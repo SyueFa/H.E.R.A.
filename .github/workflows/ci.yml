@@ -88,13 +88,22 @@ jobs:
       - name: 建立並啟動模擬器
         run: |
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # avdmanager 與 emulator 預設的資料夾可能不同，明確指定同一個。
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           yes | "$tools/sdkmanager" "$SYSTEM_IMAGE" emulator platform-tools > /dev/null
           echo no | "$tools/avdmanager" create avd -n test -k "$SYSTEM_IMAGE" -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio \
             -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
             -camera-back ${{ matrix.camera }} > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
-            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          emulator_pid=$!
+          for _ in $(seq 1 150); do
+            kill -0 "$emulator_pid" || exit 1
+            booted=$(timeout 10 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null || true)
+            [ "$booted" = 1 ] && exit 0
+            sleep 4
+          done
+          exit 1
       - name: 安裝 ARCore
         if: matrix.test == 'ar_test'
         run: |
@@ -124,7 +133,7 @@ jobs:
         if: failure()
         run: |
           tail -30 "$RUNNER_TEMP/emulator.log"
-          "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE 'wound|camera|flutter|onnx|arcore|tango|AndroidRuntime' | tail -150
+          timeout 60 "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE 'wound|camera|flutter|onnx|arcore|tango|AndroidRuntime' | tail -150
 
   ios:
     name: 編譯 iOS
