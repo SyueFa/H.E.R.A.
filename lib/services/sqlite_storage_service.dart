@@ -12,10 +12,12 @@ import 'storage_service.dart';
 /// 符合簡報「本地儲存，保護隱私」的設計。
 class SqliteStorageService implements StorageService {
   Database? _db;
+  late String _docsPath;
 
   Future<Database> get _database async {
     if (_db != null) return _db!;
     final dir = await getApplicationDocumentsDirectory();
+    _docsPath = dir.path;
     final path = p.join(dir.path, 'wound_app.db');
     _db = await openDatabase(
       path,
@@ -118,7 +120,7 @@ class SqliteStorageService implements StorageService {
       'id': record.id,
       'wound_profile_id': record.woundProfileId,
       'captured_at': record.capturedAt.toIso8601String(),
-      'image_path': record.imagePath,
+      'image_path': _toStoredPath(record.imagePath),
       'area_cm2': record.areaCm2,
       'area_change_pct': record.areaChangePct,
       'tissue_json': jsonEncode({
@@ -133,13 +135,24 @@ class SqliteStorageService implements StorageService {
     });
   }
 
+  // 文件目錄內的照片只存相對路徑：iOS 更新 App 後，文件目錄的絕對路徑
+  // 可能會變，存絕對路徑的話舊照片會全部找不到。
+  String _toStoredPath(String path) =>
+      p.isWithin(_docsPath, path) ? p.relative(path, from: _docsPath) : path;
+
+  // 舊紀錄的絕對路徑與模擬拍照的 mock_ 假路徑維持原樣。
+  String _toAbsolutePath(String stored) =>
+      p.isAbsolute(stored) || stored.startsWith('mock_')
+          ? stored
+          : p.join(_docsPath, stored);
+
   WoundRecord _rowToRecord(Map<String, Object?> r) {
     final tissueMap = jsonDecode(r['tissue_json'] as String) as Map<String, dynamic>;
     return WoundRecord(
       id: r['id'] as String,
       woundProfileId: r['wound_profile_id'] as String,
       capturedAt: DateTime.parse(r['captured_at'] as String),
-      imagePath: r['image_path'] as String,
+      imagePath: _toAbsolutePath(r['image_path'] as String),
       areaCm2: r['area_cm2'] as double,
       areaChangePct: r['area_change_pct'] as double?,
       tissue: TissueComposition(

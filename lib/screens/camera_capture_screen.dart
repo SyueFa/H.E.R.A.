@@ -5,6 +5,7 @@ import '../models/wound_record.dart';
 import '../models/app_theme.dart';
 import '../services/demo_analysis_service.dart';
 import '../services/decision_service.dart';
+import '../services/photo_storage_service.dart';
 import '../services/storage_service.dart';
 import '../services/yolo_service.dart';
 import '../services/hsv_analysis_service.dart';
@@ -43,6 +44,7 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
   final HsvAnalysisService _hsv = HsvAnalysisService();
   final AreaCalculationService _area = AreaCalculationService();
   final DecisionService _decision = DecisionService();
+  final PhotoStorageService _photos = PhotoStorageService();
 
   bool _isProcessing = false;
   bool _modelLoaded = false;
@@ -163,11 +165,16 @@ class _CameraCaptureScreenState extends State<CameraCaptureScreen> {
       tissue: tissue,
     );
 
+    // 模擬拍照沒有實體檔案，維持原本的假路徑。
+    final savedImagePath = imagePath.startsWith('mock_')
+        ? imagePath
+        : await _photos.persist(imagePath);
+
     final record = WoundRecord(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       woundProfileId: widget.profile.id,
       capturedAt: DateTime.now(),
-      imagePath: imagePath,
+      imagePath: savedImagePath,
       areaCm2: areaCm2,
       areaChangePct: changePct,
       tissue: tissue,
