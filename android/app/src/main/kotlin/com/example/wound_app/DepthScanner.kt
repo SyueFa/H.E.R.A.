@@ -11,6 +11,7 @@ import android.hardware.camera2.CameraManager
 import android.media.Image
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Surface
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.CameraConfigFilter
@@ -53,7 +54,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "supported" -> background(result) { availability().isSupported }
-            "open" -> background(result) { open() }
+            "open" -> background(result) { open(call.argument<Boolean>("depth") ?: true) }
             "snap" -> background(result) {
                 (scan ?: throw ScanError("depth", "掃描還沒開始")).snap()
             }
@@ -100,7 +101,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         return value
     }
 
-    private fun open(): Map<String, Any> {
+    /** [depth] 只有測試時會是 false：模擬器沒有深度，但其他步驟仍然可以檢查。 */
+    private fun open(depth: Boolean): Map<String, Any> {
         close()
         if (activity.checkSelfPermission(Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED
@@ -118,7 +120,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         if (installed.get(10, TimeUnit.SECONDS) != ArCoreApk.InstallStatus.INSTALLED) {
             throw ScanError("install", "請先安裝 Google Play 的 AR 服務，裝好後再試一次")
         }
-        val started = Scan()
+        val started = Scan(depth)
         scan = started
         try {
             started.start()
@@ -135,7 +137,7 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
     }
 
     /** 一次掃描。ARCore 與 OpenGL 都只在 [thread] 上使用。 */
-    private inner class Scan {
+    private inner class Scan(private val depth: Boolean) {
         private val entry = main.createTexture(textures)
         private val ready = CompletableFuture<Unit>()
         private val request = AtomicReference<CompletableFuture<Map<String, Any>>?>()
@@ -190,7 +192,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         }
 
         private fun configure(s: Session) {
-            val mode = listOf(Config.DepthMode.RAW_DEPTH_ONLY, Config.DepthMode.AUTOMATIC)
+            val mode = if (!depth) Config.DepthMode.DISABLED
+            else listOf(Config.DepthMode.RAW_DEPTH_ONLY, Config.DepthMode.AUTOMATIC)
                 .firstOrNull { s.isDepthModeSupported(it) }
                 ?: throw ScanError("unsupported", "這支手機的 ARCore 不支援深度")
             // 傷口在畫面裡很小，選解析度最高的相機影像。
@@ -227,8 +230,8 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         }
 
         private fun report(frame: Frame) {
-            val points = runCatching { depthPoints(frame) }.getOrDefault(FloatArray(0))
             val (w, h) = frame.camera.imageIntrinsics.imageDimensions
+            val points = runCatching { depthPoints(frame, w, h) }.getOrDefault(FloatArray(0))
             val near = (points.indices step 3).filter {
                 abs(points[it] - w / 2f) < h * 0.15f && abs(points[it + 1] - h / 2f) < h * 0.15f
             }.map { points[it + 2] }.sorted()
@@ -243,14 +246,15 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
         private fun notReady() = ScanError("notReady", "還沒量到深度，請慢慢左右移動手機")
 
         private fun capture(s: Session, frame: Frame): Map<String, Any> {
-            if (frame.camera.trackingState != TrackingState.TRACKING) throw notReady()
-            val points = depthPoints(frame)
-            if (points.isEmpty()) throw notReady()
+            if (depth && frame.camera.trackingState != TrackingState.TRACKING) throw notReady()
             val lens = frame.camera.imageIntrinsics
             val rotation = (activity.getSystemService(CameraManager::class.java))
                 .getCameraCharacteristics(s.cameraConfig.cameraId)
                 .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             frame.acquireCameraImage().use { image ->
+                val points =
+                    if (depth) depthPoints(frame, image.width, image.height) else FloatArray(0)
+                if (depth && points.isEmpty()) throw notReady()
                 // 只留中央，保持原始解析度。座標都改成以裁切後的左上角為準。
                 val side = min(CROP, min(image.width, image.height)) / 2 * 2
                 val left = (image.width - side) / 4 * 2
@@ -259,21 +263,32 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                     points[i] -= left
                     points[i + 1] -= top
                 }
+                // 鏡頭參數對應的影像尺寸不一定等於拿到的影像，要換算到同一個尺寸。
+                val (lensWidth, lensHeight) = lens.imageDimensions
+                val sx = image.width.toDouble() / lensWidth
+                val sy = image.height.toDouble() / lensHeight
+                Log.i(
+                    "wound-depth",
+                    "影像 ${image.width}x${image.height}，鏡頭 ${lensWidth}x$lensHeight，" +
+                        "焦距 ${lens.focalLength.toList()}，中心 ${lens.principalPoint.toList()}，" +
+                        "裁切 $left,$top,$side，旋轉 $rotation，深度點 ${points.size / 3}",
+                )
+                if (abs(sx / sy - 1) > 0.01) throw ScanError("depth", "鏡頭資料跟照片的比例不同，無法量測")
                 return mapOf(
                     "photo" to jpeg(image, left, top, side),
                     "side" to side,
                     "rotation" to rotation,
                     "points" to points,
-                    "fx" to lens.focalLength[0].toDouble(),
-                    "fy" to lens.focalLength[1].toDouble(),
-                    "cx" to lens.principalPoint[0].toDouble() - left,
-                    "cy" to lens.principalPoint[1].toDouble() - top,
+                    "fx" to lens.focalLength[0] * sx,
+                    "fy" to lens.focalLength[1] * sy,
+                    "cx" to lens.principalPoint[0] * sx - left,
+                    "cy" to lens.principalPoint[1] * sy - top,
                 )
             }
         }
 
-        /** 可信的深度點：相機影像座標 x、y 與深度（公釐），三個一組。 */
-        private fun depthPoints(frame: Frame): FloatArray {
+        /** 可信的深度點：在 [width]×[height] 影像上的座標 x、y 與深度（公釐），三個一組。 */
+        private fun depthPoints(frame: Frame, width: Int, height: Int): FloatArray {
             frame.acquireRawDepthImage16Bits().use { depth ->
                 frame.acquireRawDepthConfidenceImage().use { confidence ->
                     val w = depth.width
@@ -296,10 +311,14 @@ class DepthScanner(private val activity: Activity, engine: FlutterEngine) :
                     val pixels = FloatArray(texture.size)
                     frame.transformCoordinates2d(
                         Coordinates2d.TEXTURE_NORMALIZED, texture.toFloatArray(),
-                        Coordinates2d.IMAGE_PIXELS, pixels,
+                        Coordinates2d.IMAGE_NORMALIZED, pixels,
                     )
                     return FloatArray(depths.size * 3) {
-                        if (it % 3 == 2) depths[it / 3] else pixels[it / 3 * 2 + it % 3]
+                        when (it % 3) {
+                            0 -> pixels[it / 3 * 2] * width
+                            1 -> pixels[it / 3 * 2 + 1] * height
+                            else -> depths[it / 3]
+                        }
                     }
                 }
             }
