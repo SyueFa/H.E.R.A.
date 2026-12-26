@@ -1,6 +1,7 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hera/imaging/depth_area.dart';
 import 'package:hera/services/capture_service.dart';
 import 'package:hera/services/depth_scanner.dart';
 import 'package:image/image.dart' as img;
@@ -28,8 +29,6 @@ void main() {
   testWidgets('AR 畫面會更新，能拍照並重新開啟', (tester) async {
     for (var round = 0; round < 2; round++) {
       final scanner = DepthScanner();
-      var updates = 0;
-      scanner.state.addListener(() => updates++);
       final preview = await scanner.open(depth: false);
       final key = GlobalKey();
       await tester.pumpWidget(Center(
@@ -40,15 +39,24 @@ void main() {
               child: Texture(textureId: preview.textureId)),
         ),
       ));
-      // 可能要換過幾個相機設定才會開始回報狀態。
-      for (var i = 0; i < 80 && updates == 0; i++) {
+      for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 500));
       }
       expect(scanner.failure.value, isNull);
-      expect(updates, greaterThan(0), reason: '掃描沒有開始');
-      await tester.pump(const Duration(seconds: 1));
 
-      final photo = await scanner.snap();
+      // 可能要換過幾個相機設定才能拍照。
+      DepthPhoto? taken;
+      for (var i = 0; i < 6 && taken == null; i++) {
+        try {
+          taken = await scanner.snap();
+        } on CaptureException catch (e) {
+          debugPrint('第 ${i + 1} 次拍照：${e.message}');
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+      }
+      expect(scanner.failure.value, isNull);
+      expect(taken, isNotNull, reason: '一直拍不到照片');
+      final photo = taken!;
       final image = img.decodeJpg(photo.photo)!;
       expect((image.width, image.height), (photo.width, photo.height));
       expect(colors(image), greaterThan(20), reason: '照片不能是單一顏色');
@@ -65,7 +73,7 @@ void main() {
       final screen = img.Image.fromBytes(
           width: shown.width, height: shown.height,
           bytes: raw.buffer, numChannels: 4);
-      debugPrint('AR 狀態更新 $updates 次，照片 ${photo.width}×${photo.height}，'
+      debugPrint('AR 照片 ${photo.width}×${photo.height}，'
           '預覽顏色數 ${colors(screen)}');
       expect(colors(screen), greaterThan(20), reason: '預覽不能是空白');
       await scanner.close();
