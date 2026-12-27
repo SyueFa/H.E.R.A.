@@ -1,9 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../imaging/depth_area.dart';
-import '../imaging/imaging_params.dart';
 import '../imaging/pixel_mask.dart';
 import '../imaging/torch_capture.dart';
 import '../models/assessment.dart';
@@ -17,12 +17,11 @@ import '../services/sam_segmenter.dart';
 import '../services/user_settings_service.dart';
 import '../services/wound_detector.dart';
 import '../services/wound_pipeline.dart';
-import 'box_select_screen.dart';
 import 'camera_setup_screen.dart';
 import 'capture_screen.dart';
 import 'case_form_screen.dart';
 import 'depth_scan_screen.dart';
-import 'mask_edit_screen.dart';
+import 'measure_flow.dart';
 import 'outline_flow.dart';
 import 'result_screen.dart';
 import 'symptom_screen.dart';
@@ -104,45 +103,56 @@ class FollowUpFlow {
     final history = await store.getAssessments(wound.id);
     if (!context.mounted) return;
 
-    final capture = await _push<ProcessedCapture>(
-      context,
-      CaptureScreen<ProcessedCapture>(
-        title: '拍攝：${wound.label}',
-        hint: '把傷口放在框的正中央，框寬大約是一張信用卡的寬度，每次距離盡量一樣。\n$_hint',
-        flatField: flatField,
-        settings: wound.baselineCamera,
-        onCaptured: (capture, {required force}) async => capture,
-      ),
-    );
-    if (capture == null || !context.mounted) return;
-    if (capture.colorId != wound.baselineColorId) {
-      wound = await _captureBaseline(context, wound, flatField,
-          notice: '相機設定改變了，請重拍一次健康皮膚。\n');
-      if (wound == null || !context.mounted) return;
-    }
-
-    try {
-      final assessment = await _analyze(context, wound, capture, history);
-      if (assessment == null || !context.mounted) return;
-      final canScan = await UserSettingsService().getAdvancedCamera() &&
-          await DepthScanner.isSupported();
-      if (!context.mounted) return;
-      await _push<void>(
+    // 照片不能用時直接回到拍攝畫面，不用從頭開始。
+    var notice = '';
+    while (true) {
+      final capture = await _push<ProcessedCapture>(
         context,
-        ResultScreen(
-          assessment: assessment,
-          visitReminder: VisitReminderTile(
-              caseId: wound.id, store: store, reminders: reminders),
-          onScan: canScan
-              ? (context, latest) => _scan(context, wound!, latest, history)
-              : null,
+        CaptureScreen<ProcessedCapture>(
+          title: '拍攝：${wound!.label}',
+          hint: '$notice把傷口放在框的正中央，框寬大約是一張信用卡的寬度，每次距離盡量一樣。\n$_hint',
+          flatField: flatField,
+          settings: wound.baselineCamera,
+          onCaptured: (capture, {required force}) async => capture,
         ),
       );
-    } on RetakeException catch (e) {
-      if (context.mounted) _notify(context, e.reason.message);
-    } catch (e) {
-      if (context.mounted) _notify(context, '分析失敗，這次沒有儲存：$e');
+      if (capture == null || !context.mounted) return;
+      if (capture.colorId != wound.baselineColorId) {
+        wound = await _captureBaseline(context, wound, flatField,
+            notice: '相機設定改變了，請重拍一次健康皮膚。\n');
+        if (wound == null || !context.mounted) return;
+      }
+
+      try {
+        final assessment = await _analyze(context, wound, capture, history);
+        if (assessment == null || !context.mounted) return;
+        return await _showResult(context, wound, assessment, history);
+      } on RetakeException catch (e) {
+        if (!context.mounted) return;
+        notice = '請重拍：${e.reason.message}。\n';
+      } catch (e) {
+        if (context.mounted) _notify(context, '分析失敗，這次沒有儲存：$e');
+        return;
+      }
     }
+  }
+
+  Future<void> _showResult(BuildContext context, WoundCase wound,
+      Assessment assessment, List<Assessment> history) async {
+    final canScan = await UserSettingsService().getAdvancedCamera() &&
+        await DepthScanner.isSupported();
+    if (!context.mounted) return;
+    await _push<void>(
+      context,
+      ResultScreen(
+        assessment: assessment,
+        visitReminder: VisitReminderTile(
+            caseId: wound.id, store: store, reminders: reminders),
+        onScan: canScan
+            ? (context, latest) => _scan(context, wound, latest, history)
+            : null,
+      ),
+    );
   }
 
   /// 另外用 AR 拍一張有深度的照片量實際面積，並重新判定燈號。
@@ -214,7 +224,8 @@ class FollowUpFlow {
     try {
       return await _analyzeWith(context, wound, capture, history, encoding);
     } finally {
-      await (await encoding)?.dispose();
+      // 不等編碼跑完，要重拍時才能馬上回到相機。
+      unawaited(encoding.then((image) => image?.dispose()));
     }
   }
 
@@ -227,56 +238,18 @@ class FollowUpFlow {
   ) async {
     final detected = await _detect(capture);
     if (!context.mounted) return null;
-    final box = await _push<PixelRect>(
-      context,
-      BoxSelectScreen(
-        photo: capture.photo,
-        width: capture.width,
-        height: capture.height,
-        detected: detected,
-      ),
-    );
-    if (box == null || !context.mounted) return null;
-
-    PixelMask? byColor;
-    try {
-      byColor = await _pipeline.segment(capture, box, wound.baselineSkin!);
-    } on RetakeException catch (e) {
-      if (e.reason != RetakeReason.noWound) rethrow;
-    }
-    final samImage = await encoding;
-    final bySam = await _segmentBySam(samImage, box);
-    String? notice;
-    if (bySam == null && byColor == null) {
-      notice = '自動找不到傷口邊界，請用筆刷塗出傷口範圍。';
-    } else if (bySam != null &&
-        (byColor == null ||
-            bySam.iou(byColor) < ImagingParams.minMethodAgreement)) {
-      notice = '兩種判斷方法的結果差很多，請特別確認藍色範圍對不對。';
-    }
-    // 都找不到就給空白範圍讓使用者塗，不能把整個框當成傷口。
-    final automatic =
-        bySam ?? byColor ?? PixelMask(capture.width, capture.height);
     final previous = await _previousMask(history, capture);
     if (!context.mounted) return null;
-    final edited = await _push<MaskEditResult>(
+    final outlined = await measureWound(
       context,
-      MaskEditScreen(
-        photo: capture.photo,
-        automatic: automatic,
-        previous: previous,
-        notice: notice,
-        alternative: bySam == null ? null : byColor,
-        refine: bySam == null
-            ? null
-            : (points) => samImage!.segment(box, points),
-      ),
+      capture: capture,
+      baselineSkin: wound.baselineSkin!,
+      sam: encoding.then((image) => image?.segment),
+      detected: detected,
+      previous: previous,
     );
-    if (edited == null) return null;
-    final mask = edited.mask;
-    final measured =
-        await _pipeline.measure(capture, box, wound.baselineSkin!, mask);
-    if (!context.mounted) return null;
+    if (outlined == null || !context.mounted) return null;
+    final (:box, :edited, :bySam, :byColor, :measured) = outlined;
 
     final symptoms =
         await _push<Set<WarningSymptom>>(context, const SymptomScreen());
@@ -328,7 +301,7 @@ class FollowUpFlow {
       status: verdict.status,
       reasons: verdict.reasons,
       photoPath: await photos.save('$id.jpg', capture.photo),
-      maskPath: await photos.save('${id}_mask.png', encodeMask(mask)),
+      maskPath: await photos.save('${id}_mask.png', encodeMask(edited.mask)),
     );
     await store.saveAssessment(assessment);
     return assessment;
@@ -347,15 +320,6 @@ class FollowUpFlow {
   Future<SamImage?> _encode(Uint8List photo, int width, int height) async {
     try {
       return await sam.encode(photo, width, height);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<PixelMask?> _segmentBySam(SamImage? image, PixelRect box) async {
-    try {
-      final mask = await image?.segment(box);
-      return mask == null || mask.count == 0 ? null : mask;
     } catch (_) {
       return null;
     }

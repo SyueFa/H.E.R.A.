@@ -9,12 +9,16 @@ class BoxSelectScreen extends StatefulWidget {
   final int width, height;
   final List<PixelRect> detected;
 
+  /// 重新框選時，先顯示上次選的框。
+  final PixelRect? initial;
+
   const BoxSelectScreen({
     super.key,
     required this.photo,
     required this.width,
     required this.height,
     this.detected = const [],
+    this.initial,
   });
 
   @override
@@ -25,8 +29,8 @@ class _BoxSelectScreenState extends State<BoxSelectScreen> {
   /// 太小的框多半是誤觸，也不夠像素分析。
   static const _minSide = 16;
 
-  late PixelRect? _box =
-      widget.detected.length == 1 ? widget.detected.single : null;
+  late PixelRect? _box = widget.initial ??
+      (widget.detected.length == 1 ? widget.detected.single : null);
   Offset? _start;
 
   void _drag(Offset now, double scale) {
