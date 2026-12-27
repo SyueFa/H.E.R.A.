@@ -50,3 +50,11 @@ app.*.map.json
 
 # DevTools 本機偏好設定（因人而異，不應進版控）
 devtools_options.yaml
+
+# 暫時產出的檔案與尚未啟用的模型訓練程式（暫不進版控）
+/hera-model/
+
+/private
+
+# 用授權不明的照片訓練出的模型，只在本機測試
+/assets/models/wound_detector.onnx

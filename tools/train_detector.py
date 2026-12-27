@@ -3,6 +3,13 @@ import argparse
 from pathlib import Path
 
 SIZE = 640  # 要跟 App 的 WoundDetector.inputSide 一致
+# 紅色深淺是判斷傷口的重要線索，色相只做小幅變化。
+OPTIONS = {"hsv_h": 0.01, "flipud": 0.5, "degrees": 20}
+
+
+def export(model, target):
+    made = Path(model.export(format="onnx", opset=17, simplify=False, imgsz=SIZE))
+    return made.replace(target)
 
 
 def main():
@@ -22,16 +29,13 @@ def main():
         imgsz=SIZE,
         batch=args.batch,
         patience=30,
-        # 紅色深淺是判斷傷口的重要線索，色相只做小幅變化。
-        hsv_h=0.01,
-        flipud=0.5,
-        degrees=20,
+        **OPTIONS,
     )
     best = YOLO(model.trainer.best)
     result = best.val(data=data, split="test")
     print(f"測試集 mAP50 {result.box.map50:.3f}，mAP50-95 {result.box.map:.3f}")
-    exported = Path(best.export(format="onnx", opset=17, simplify=False, imgsz=SIZE))
-    print("匯出完成：", exported.replace(exported.with_name("wound_detector.onnx")))
+    target = Path(model.trainer.best).with_name("wound_detector.onnx")
+    print("匯出完成：", export(best, target))
 
 
 if __name__ == "__main__":

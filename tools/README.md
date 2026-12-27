@@ -20,7 +20,7 @@ raw/
     b_mask.png
 ```
 
-> 傷口照片是敏感資料，不要放進這個專案的資料夾，也不要上傳到 GitHub。收集前要取得當事人同意。
+> 傷口照片是敏感資料，不要上傳到 GitHub。要放在專案裡的話，只能放 `hera-model/data/`，這個資料夾不進版控。收集前要取得當事人同意。
 
 ## 從 App 匯出照片
 
@@ -53,6 +53,20 @@ python tools/train_detector.py dataset
 完成後把產生的 `wound_detector.onnx` 放進 `assets/models/`，App 就會自動啟用。
 
 > App 本身不含 Ultralytics 的程式。但 Ultralytics 主張用它訓練出來的模型也適用 AGPL-3.0，公開發布含模型的 App 前要先確認授權，或改用其他框架訓練；只要輸出格式相同，App 不用改。
+
+### 照片已經畫好框
+
+資料夾裡有 `images/` 與同名的 `labels/*.txt`（YOLO 格式，類別 0）時，不用先整理，直接執行：
+
+```
+python tools/train_from_boxes.py 資料夾 輸出資料夾 --same-photo same_photo.txt
+```
+
+- 先做 5 份交叉驗證，列出不同可信度門檻的成績，再用全部照片訓練並匯出 `wound_detector.onnx`
+- 重複照片會自動綁在同一份。同一張照片的不同裁切不一定找得到，請用眼睛看過，列在 `--same-photo`：一行一組，檔名不含副檔名、用空格分開
+- `--extra-test` 可以指定另一批不參與訓練的照片，只拿來測試
+
+> 照片來源的授權不明時，照片與訓練出的模型都只留在電腦上測試，不要放進這個專案或公開發布。
 
 ## 3. 評估邊界準不準
 
