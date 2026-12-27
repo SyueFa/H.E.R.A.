@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/app_theme.dart';
 import '../services/android_capture_service.dart';
 import '../services/assessment_store.dart';
+import '../services/depth_scanner.dart';
 import '../services/user_settings_service.dart';
 import '../services/wound_pipeline.dart';
 import 'capture_screen.dart';
@@ -15,6 +16,7 @@ Future<bool> calibrateTorch(BuildContext context, AssessmentStore store) async {
       builder: (_) => CaptureScreen<bool>(
         title: '補光校正',
         resetColor: true,
+        frameRatio: 0.95,
         hint: '在暗處對準一張空白的白紙，讓白紙填滿畫面，距離約 20 公分。',
         onCaptured: (capture, {required force}) async {
           final field = await const WoundPipeline().flatField(capture);
@@ -54,6 +56,7 @@ class CameraSetupScreen extends StatefulWidget {
 class _CameraSetupScreenState extends State<CameraSetupScreen> {
   final _settings = UserSettingsService();
   CameraCapabilities? _capabilities;
+  bool _canScan = false;
   bool _loading = true;
   bool _advanced = false;
   bool _calibrated = false;
@@ -66,6 +69,7 @@ class _CameraSetupScreenState extends State<CameraSetupScreen> {
 
   Future<void> _load() async {
     CameraCapabilities? found;
+    final canScan = await DepthScanner.isSupported();
     if (defaultTargetPlatform == TargetPlatform.android) {
       try {
         found = await CameraCapabilities.load();
@@ -78,6 +82,7 @@ class _CameraSetupScreenState extends State<CameraSetupScreen> {
     if (!mounted) return;
     setState(() {
       _capabilities = found;
+      _canScan = canScan;
       _advanced = advanced;
       _loading = false;
     });
@@ -121,6 +126,7 @@ class _CameraSetupScreenState extends State<CameraSetupScreen> {
                     [
                       for (final f in c.features.entries)
                         '${f.value ? '✅' : '❌'} ${f.key}',
+                      '${_canScan ? '✅' : '❌'} AR 深度',
                       '對焦距離：${c.distance}',
                     ].join('\n'),
                     style: const TextStyle(height: 1.8),

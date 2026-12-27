@@ -14,7 +14,10 @@ import '../services/wound_pipeline.dart';
 class CaptureScreen<T> extends StatefulWidget {
   final String title;
   final String hint;
-  final bool showCenterFrame;
+
+  /// 對準框的邊長佔畫面短邊的比例。預設值在一般手機約 20 公分時，
+  /// 框寬大約等於一張信用卡，沒有距離資料的手機可以用來維持距離。
+  final double frameRatio;
   final Float32List? flatField;
   final Future<T> Function(ProcessedCapture capture, {required bool force})
       onCaptured;
@@ -36,7 +39,7 @@ class CaptureScreen<T> extends StatefulWidget {
     required this.title,
     required this.hint,
     required this.onCaptured,
-    this.showCenterFrame = false,
+    this.frameRatio = 0.45,
     this.flatField,
     this.onRetake,
     this.resetColor = false,
@@ -203,9 +206,7 @@ class _CaptureScreenState<T> extends State<CaptureScreen<T>>
                     : !_ready
                         ? const CircularProgressIndicator()
                         : _camera!.preview(
-                            overlay: widget.showCenterFrame
-                                ? const _CenterFrame()
-                                : null,
+                            overlay: _CenterFrame(widget.frameRatio),
                           ),
               ),
             ),
@@ -267,14 +268,15 @@ class _DistanceHint extends StatelessWidget {
 }
 
 class _CenterFrame extends StatelessWidget {
-  const _CenterFrame();
+  final double ratio;
+  const _CenterFrame(this.ratio);
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, size) => Center(
           child: Container(
-            width: size.biggest.shortestSide * WoundPipeline.skinFrameRatio,
-            height: size.biggest.shortestSide * WoundPipeline.skinFrameRatio,
+            width: size.biggest.shortestSide * ratio,
+            height: size.biggest.shortestSide * ratio,
             decoration: BoxDecoration(
               border: Border.all(color: Colors.tealAccent, width: 3),
               borderRadius: BorderRadius.circular(8),
