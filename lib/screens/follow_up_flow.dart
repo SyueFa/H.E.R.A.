@@ -78,7 +78,7 @@ class FollowUpFlow {
       CaptureScreen<WoundCase>(
         title: '拍健康皮膚',
         hint: '$notice把框對準傷口旁邊的健康皮膚，避開毛髮和痣。\n$_hint',
-        showCenterFrame: true,
+        frameRatio: WoundPipeline.skinFrameRatio,
         flatField: flatField,
         skippable: const {RetakeReason.notSkin, RetakeReason.skinUneven},
         onCaptured: (capture, {required force}) async {
@@ -108,7 +108,7 @@ class FollowUpFlow {
       context,
       CaptureScreen<ProcessedCapture>(
         title: '拍攝：${wound.label}',
-        hint: _hint,
+        hint: '把傷口放在框的正中央，框寬大約是一張信用卡的寬度，每次距離盡量一樣。\n$_hint',
         flatField: flatField,
         settings: wound.baselineCamera,
         onCaptured: (capture, {required force}) async => capture,
@@ -175,14 +175,23 @@ class FollowUpFlow {
         reasons: verdict.reasons,
       );
       await store.saveAssessment(updated);
-      // 留下品質數據，之後用來評估準確度。
-      await PhotoStorageService().save(
+      // 留下深度與品質數據，之後可以重新計算並評估準確度。
+      final photos = PhotoStorageService();
+      await photos.save('${assessment.id}_depth.jpg', shot.photo);
+      await photos.save('${assessment.id}_depth_mask.png', encodeMask(mask));
+      await photos.save('${assessment.id}_depth.bin',
+          Uint8List.sublistView(shot.points));
+      await photos.save(
         '${assessment.id}_depth.json',
         utf8.encode(jsonEncode({
           'cm2': area.cm2,
           'distance_cm': area.distanceCm,
           'residual': area.residual,
           'points': area.points,
+          // 鏡頭參數。深度點在 _depth.bin：x、y（像素）、深度（公釐），float32。
+          'camera': [shot.fx, shot.fy, shot.cx, shot.cy],
+          'width': shot.width,
+          'height': shot.height,
         })),
       );
       return updated;

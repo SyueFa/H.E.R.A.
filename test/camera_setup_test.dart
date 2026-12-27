@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hera/screens/camera_setup_screen.dart';
 import 'package:hera/services/android_capture_service.dart';
@@ -14,12 +15,14 @@ void main() {
     'srgbCurve': true, 'distance': 'approximate',
   };
 
-  void phone(Map<String, Object?> values) =>
+  void phone(Map<String, Object?> values, {bool depth = false}) =>
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-              AndroidCaptureService.channel, (_) async => values);
+        ..setMockMethodCallHandler(
+            AndroidCaptureService.channel, (_) async => values)
+        ..setMockMethodCallHandler(
+            const MethodChannel('hera/depth'), (_) async => depth);
 
-  Future<void> finish(WidgetTester tester) async {
+  Future<void> finish(WidgetTester tester, {String depth = '❌'}) async {
     await tester.pumpWidget(MaterialApp(
         key: UniqueKey(),
         home: Builder(
@@ -34,6 +37,7 @@ void main() {
         )));
     await tester.tap(find.text('開啟'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('$depth AR 深度'), findsOneWidget);
     await tester.tap(find.text('先跳過校正，繼續'));
     await tester.pumpAndSettle();
     expect(find.text('開啟'), findsOneWidget);
@@ -45,15 +49,15 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final settings = UserSettingsService();
 
-    phone(full);
+    phone(full, depth: true);
     expect(await CameraSetupScreen.isNeeded(), true);
-    await finish(tester);
+    await finish(tester, depth: '✅');
     expect(await settings.getAdvancedCamera(), true);
     expect(await CameraSetupScreen.isNeeded(), false);
 
     // 使用者自己關掉後，再次檢查同一支手機不會改回來。
     await settings.setAdvancedCamera(false);
-    await finish(tester);
+    await finish(tester, depth: '✅');
     expect(await settings.getAdvancedCamera(), false);
 
     await settings.setAdvancedCamera(true);
