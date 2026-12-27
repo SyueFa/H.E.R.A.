@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 import 'color_math.dart';
 import 'imaging_params.dart';
 import 'linear_image.dart';
@@ -92,41 +93,76 @@ NormalizedWound normalizeBySkin(
 }
 
 /// 用跟健康皮膚的色差找出框框內的傷口。
-({PixelMask mask, double threshold}) segmentByDeltaE(
-  NormalizedWound wound, {
-  PixelMask? knownWound,
-}) {
+///
+/// 框框裡有皮膚也有傷口，門檻取兩者色差的分界，每張照片不同。
+({PixelMask mask, double threshold}) segmentByDeltaE(NormalizedWound wound) {
   final skin = wound.baselineSkin;
   final skinLab = linearToLab(skin.r, skin.g, skin.b);
-  double deltaAt(int x, int y) {
-    final c = wound.image.at(x, y);
-    return deltaE2000(linearToLab(c.r, c.g, c.b), skinLab);
-  }
-
-  final ring = <double>[];
-  for (var y = wound.ring.top; y < wound.ring.bottom; y++) {
-    for (var x = wound.ring.left; x < wound.ring.right; x++) {
-      if (wound.box.contains(x, y) || wound.excluded.at(x, y)) continue;
-      if (knownWound?.at(x, y) ?? false) continue;
-      ring.add(deltaAt(x, y));
+  final box = wound.box;
+  final deltas = Float32List(box.width * box.height);
+  final usable = <double>[];
+  var i = 0;
+  for (var y = box.top; y < box.bottom; y++) {
+    for (var x = box.left; x < box.right; x++, i++) {
+      if (wound.excluded.at(x, y)) continue;
+      final c = wound.image.at(x, y);
+      final lab = linearToLab(c.r, c.g, c.b);
+      deltas[i] = deltaE2000((
+        l: skinLab.l + (lab.l - skinLab.l) * ImagingParams.lightnessWeight,
+        a: lab.a,
+        b: lab.b,
+      ), skinLab);
+      usable.add(deltas[i]);
     }
   }
-  if (ring.length < ImagingParams.minRingPixels) {
-    throw const RetakeException(RetakeReason.noSkinAround);
-  }
-  final threshold = quantile(ring, ImagingParams.deltaEPercentile)
-      .clamp(ImagingParams.deltaEMin, ImagingParams.deltaEMax);
+  if (usable.isEmpty) throw const RetakeException(RetakeReason.woundGlare);
+  final threshold = max(splitThreshold(usable), ImagingParams.deltaEMin);
 
   final raw = PixelMask(wound.image.width, wound.image.height);
-  for (var y = wound.box.top; y < wound.box.bottom; y++) {
-    for (var x = wound.box.left; x < wound.box.right; x++) {
-      if (!wound.excluded.at(x, y) && deltaAt(x, y) > threshold) {
-        raw.set(x, y, true);
-      }
+  i = 0;
+  for (var y = box.top; y < box.bottom; y++) {
+    for (var x = box.left; x < box.right; x++, i++) {
+      if (deltas[i] > threshold) raw.set(x, y, true);
     }
   }
-  final r = max(1, min(wound.box.width, wound.box.height) ~/ 100);
-  final mask = raw.open(r).close(r * 2).fillHoles().keepLargeParts(ImagingParams.minPartRatio);
+  final side = min(box.width, box.height);
+  final mask = raw
+      .open(max(1, side ~/ 100))
+      .keepCentralParts(
+          box, ImagingParams.centralRatio, ImagingParams.minCentralShare)
+      .close(max(1, side ~/ ImagingParams.mergeDivisor))
+      .fillHoles()
+      .keepLargeParts(ImagingParams.minPartRatio);
   if (mask.count == 0) throw const RetakeException(RetakeReason.noWound);
   return (mask: mask, threshold: threshold);
+}
+
+/// 把數值分成高低兩群，回傳差異最明顯的分界（Otsu 法）。
+double splitThreshold(List<double> values) {
+  const bins = 128;
+  // 少數極端值會把刻度拉得太粗。
+  final top = quantile([...values], 0.995);
+  if (top <= 0) return 0;
+  final histogram = List.filled(bins, 0);
+  for (final v in values) {
+    histogram[min(bins - 1, v / top * bins).floor()]++;
+  }
+  var total = 0.0;
+  for (var i = 0; i < bins; i++) {
+    total += i * histogram[i];
+  }
+  var low = 0, lowSum = 0.0, best = 0.0, split = 0;
+  for (var i = 0; i < bins - 1; i++) {
+    low += histogram[i];
+    lowSum += i * histogram[i];
+    final high = values.length - low;
+    if (low == 0 || high == 0) continue;
+    final gap = lowSum / low - (total - lowSum) / high;
+    final score = gap * gap * low * high;
+    if (score > best) {
+      best = score;
+      split = i;
+    }
+  }
+  return (split + 1) / bins * top;
 }

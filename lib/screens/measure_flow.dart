@@ -79,6 +79,7 @@ Future<MeasuredWound?> measureWound(
       }
     }
 
+    // 以跟健康皮膚的色差為主，SAM 當檢查。
     final byColor = found.mask;
     final cut = await sam;
     PixelMask? bySam;
@@ -86,7 +87,7 @@ Future<MeasuredWound?> measureWound(
       final mask = await cut?.call(selected);
       if (mask != null && mask.count > 0) bySam = mask;
     } catch (_) {
-      // SAM 執行失敗時退回只用 ΔE，不中斷流程。
+      // SAM 只用來檢查與點選修正，執行失敗也能繼續。
     }
     String? notice;
     if (bySam == null && byColor == null) {
@@ -104,11 +105,11 @@ Future<MeasuredWound?> measureWound(
         photo: capture.photo,
         // 都找不到就給空白範圍讓使用者塗，不能把整個框當成傷口。
         automatic:
-            bySam ?? byColor ?? PixelMask(capture.width, capture.height),
+            byColor ?? bySam ?? PixelMask(capture.width, capture.height),
         initial: edited,
         previous: previous,
         notice: notice,
-        alternative: bySam == null ? null : byColor,
+        alternative: byColor == null ? null : bySam,
         refine: bySam == null ? null : (points) => cut!(selected, points),
       ));
       if (edited == null) return null;

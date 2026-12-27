@@ -124,6 +124,20 @@ void main() {
     expect((results.single! as MeasuredWound).edited.mask.data, wound.data);
   });
 
+  testWidgets('預設用膚色的結果，跟 SAM 差很多時提醒並可切換', (tester) async {
+    final other = block(const PixelRect(20, 30, 70, 90));
+    final results = await start(
+        tester, FakePipeline(segments: [found], measures: [() => false]),
+        sam: (box, [points = const []]) async => other);
+    await tap(tester, '確認');
+    final screen = tester.widget<MaskEditScreen>(find.byType(MaskEditScreen));
+    expect(screen.automatic.data, wound.data);
+    expect(find.textContaining('請特別確認'), findsOneWidget);
+    await tap(tester, '改用 SAM 的結果');
+    await tap(tester, next);
+    expect((results.single! as MeasuredWound).edited.mask.data, other.data);
+  });
+
   testWidgets('周圍膚色改變：確認後繼續，而且只問一次', (tester) async {
     final results = await start(
         tester,
