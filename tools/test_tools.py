@@ -9,6 +9,8 @@ import numpy as np
 from PIL import Image, ImageOps
 
 TOOLS = Path(__file__).parent
+sys.path.insert(0, str(TOOLS))
+import train_from_boxes as boxes  # noqa: E402
 
 
 def run(script, *args):
@@ -80,6 +82,49 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("a.png\tIoU 0.500\t面積誤差 +100.0%", result.stdout)
         self.assertIn("b.png: 沒有預測結果", result.stdout)
+
+    def test_same_photo_stays_in_one_fold(self):
+        photos = []
+        for i in range(20):
+            kind = "cut" if i % 2 else "burn"
+            save(self.root, f"{kind}_{i}", photo(i), box=None)
+            photos.append(self.root / f"{kind}_{i}.jpg")
+        # 自動找出鏡像；裁切過的由人工列出。
+        save(self.root, "cut_copy", ImageOps.mirror(photo(1)), box=None)
+        photos.append(self.root / "cut_copy.jpg")
+        same = self.root / "same.txt"
+        same.write_text("# 說明\nburn_0 burn_2\nburn_2 cut_3\n", encoding="utf-8")
+
+        folds = boxes.make_folds(boxes.group_photos(photos, same), 5)
+        where = {p.stem: i for i, fold in enumerate(folds) for p in fold}
+        self.assertEqual(len(where), 21)
+        self.assertEqual(where["cut_1"], where["cut_copy"])
+        self.assertEqual(where["burn_0"], where["burn_2"])
+        self.assertEqual(where["burn_0"], where["cut_3"])
+        self.assertTrue(all(3 <= len(f) <= 6 for f in folds), [len(f) for f in folds])
+
+        same.write_text("burn_0 typo\n", encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            boxes.group_photos(photos, same)
+
+    def test_box_report(self):
+        label = self.root / "a.txt"
+        label.write_text("0 0.25 0.5 0.5 1\n\n0 0.9 0.9 0.2 0.2\n")
+        truth = boxes.read_boxes(label)
+        np.testing.assert_allclose(truth, [[0, 0, 0.5, 1], [0.8, 0.8, 1, 1]])
+        # 同一個傷口被框兩次，只能算一次找到。
+        found = np.array([[0, 0, 0.5, 1], [0, 0, 0.5, 0.9], [0.8, 0.8, 1, 1]])
+        score = np.array([0.9, 0.8, 0.3])
+        empty = (None, truth[:1], np.zeros((0, 4)), np.zeros(0))
+        values = boxes.report([(None, truth, found, score), empty], 0.35)
+        self.assertAlmostEqual(values["找到的傷口"], 1 / 3)
+        self.assertAlmostEqual(values["框是對的"], 1 / 2)
+        self.assertAlmostEqual(values["至少找到一個的照片"], 1 / 2)
+
+        for bad in ("0 0.5 0.5 1.2 1", "1 0.5 0.5 0.1 0.1", "0 0.5 0.5"):
+            label.write_text(bad)
+            with self.assertRaises(SystemExit):
+                boxes.read_boxes(label)
 
 
 if __name__ == "__main__":
