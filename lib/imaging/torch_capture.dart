@@ -18,6 +18,7 @@ enum RetakeReason {
   notSkin('框內看起來不是皮膚，請重新對準'),
   noSkinAround('傷口周圍的皮膚太少，請拉遠一點或縮小框框'),
   woundGlare('傷口上反光太多，請稍微換個角度'),
+  skinChanged('傷口周圍的顏色跟健康皮膚照差很多，請避開陰影和反光'),
   noWound('找不到跟周圍皮膚不同的區域，請調整框框或手動塗抹'),
   depthPoor('深度資料不夠穩定，請慢慢移動手機後再拍一次');
 
@@ -142,7 +143,8 @@ CaptureResult processCapture({
   final w = reference.width, h = reference.height;
   final litLevel = reference.meanLuminance;
 
-  final litMean = _alignedMean(reference, lit, required: true);
+  final litShifts = _align(reference, lit, required: true);
+  final litMean = _shiftedMean(lit, litShifts);
   final before = [for (final f in ambientBefore) f.image];
   final after = [for (final f in ambientAfter) f.image];
   if (after.isNotEmpty) {
@@ -153,10 +155,9 @@ CaptureResult processCapture({
   }
   final ambient = [...before, ...after];
   // 環境幾乎全黑時，無補光照片只有雜訊，對不齊也不影響差分。
-  final ambientMean = _alignedMean(
-    reference,
+  final ambientMean = _shiftedMean(
     ambient,
-    required: _mean(ambient) > 0.05 * litLevel,
+    _align(reference, ambient, required: _mean(ambient) > 0.05 * litLevel),
   );
 
   final diff = LinearImage(w, h);
@@ -168,7 +169,12 @@ CaptureResult processCapture({
     throw const RetakeException(RetakeReason.tooBright);
   }
 
-  final excluded = _findExcluded(torch.first.saturated, litMean, diff);
+  // 任何一張補光照片截斷，平均後的顏色就不準。
+  final saturated = PixelMask(w, h);
+  for (var i = 0; i < torch.length; i++) {
+    _mergeShifted(saturated, torch[i].saturated, litShifts[i]);
+  }
+  final excluded = _findExcluded(saturated, litMean, diff);
   final canFlatten = flatField != null && flatField.length == w * h;
   if (canFlatten) {
     for (var p = 0; p < w * h; p++) {
@@ -201,28 +207,48 @@ Float32List buildFlatField(LinearImage whitePaper) {
 double _mean(List<LinearImage> images) =>
     images.fold(0.0, (s, i) => s + i.meanLuminance) / images.length;
 
-LinearImage _alignedMean(
+/// 每張照片相對於 [reference] 的平移。
+List<Shift> _align(
   LinearImage reference,
   List<LinearImage> frames, {
   required bool required,
 }) {
-  final sum = LinearImage(reference.width, reference.height);
   final alignable = hasTexture(reference);
-  for (final frame in frames) {
-    Shift shift = (dx: 0, dy: 0, score: 1);
-    if (alignable && !identical(frame, reference)) {
-      shift = estimateShift(reference, frame);
-      if (shift.score < ImagingParams.minAlignmentScore) {
-        if (required) throw const RetakeException(RetakeReason.moved);
-        shift = (dx: 0, dy: 0, score: 0);
-      }
-    }
-    accumulateShifted(sum, frame, shift);
+  return [
+    for (final frame in frames)
+      if (!alignable || identical(frame, reference))
+        (dx: 0, dy: 0, score: 1)
+      else
+        _checked(estimateShift(reference, frame), required: required),
+  ];
+}
+
+Shift _checked(Shift shift, {required bool required}) {
+  if (shift.score >= ImagingParams.minAlignmentScore) return shift;
+  if (required) throw const RetakeException(RetakeReason.moved);
+  return (dx: 0, dy: 0, score: 0);
+}
+
+LinearImage _shiftedMean(List<LinearImage> frames, List<Shift> shifts) {
+  final sum = LinearImage(frames.first.width, frames.first.height);
+  for (var i = 0; i < frames.length; i++) {
+    accumulateShifted(sum, frames[i], shifts[i]);
   }
   for (var i = 0; i < sum.data.length; i++) {
     sum.data[i] /= frames.length;
   }
   return sum;
+}
+
+/// 依平移量把 [moving] 併入 [mask]，座標換算跟 [accumulateShifted] 相同。
+void _mergeShifted(PixelMask mask, PixelMask moving, Shift shift) {
+  final w = mask.width, h = mask.height;
+  for (var y = 0; y < h; y++) {
+    final sy = (y + shift.dy).clamp(0, h - 1);
+    for (var x = 0; x < w; x++) {
+      if (moving.at((x + shift.dx).clamp(0, w - 1), sy)) mask.set(x, y, true);
+    }
+  }
 }
 
 PixelMask _findExcluded(

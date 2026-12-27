@@ -58,6 +58,9 @@ class ProcessedCapture {
   int get height => result.torchOnly.height;
 }
 
+/// 自動找邊界的結果。找不到傷口時 [mask] 是 null。
+typedef SegmentResult = ({PixelMask? mask, bool skinChanged});
+
 /// 最後的量測結果。
 typedef WoundMeasurement = ({
   AreaEstimate area,
@@ -116,15 +119,21 @@ class WoundPipeline {
       );
 
   /// 自動找傷口邊界。
-  Future<PixelMask> segment(
+  Future<SegmentResult> segment(
     ProcessedCapture capture,
     PixelRect box,
     Rgb baselineSkin,
   ) =>
-      Isolate.run(
-        () => segmentByDeltaE(_normalize(capture.result, box, baselineSkin))
-            .mask,
-      );
+      Isolate.run(() {
+        final wound = _normalize(capture.result, box, baselineSkin);
+        PixelMask? mask;
+        try {
+          mask = segmentByDeltaE(wound).mask;
+        } on RetakeException catch (e) {
+          if (e.reason != RetakeReason.noWound) rethrow;
+        }
+        return (mask: mask, skinChanged: wound.skinChanged);
+      });
 
   /// 用使用者確認過的範圍計算顏色比例與面積。
   Future<WoundMeasurement> measure(

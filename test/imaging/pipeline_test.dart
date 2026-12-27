@@ -175,7 +175,7 @@ void main() {
     expect(c.result.excluded.at(60, 20), false);
     final photo = img.decodeJpg(c.photo)!;
     expect((photo.width, photo.height), (w, h));
-    final mask = await pipeline.segment(c, box, skin);
+    final mask = (await pipeline.segment(c, box, skin)).mask!;
     expect(mask.iou(truth()), greaterThan(0.93));
   });
 
@@ -255,6 +255,23 @@ void main() {
     expect(c.excluded.at(30, 30), false);
     final s = segmentByDeltaE(normalizeBySkin(c, box, baseline));
     expect(s.mask.iou(truth()), greaterThan(0.93));
+  });
+
+  test('任何一張補光照片截斷都會排除，並依位移對回正確位置', () {
+    final result = processCapture(
+      torch: frames([
+        scene(torch: true, seed: 1),
+        scene(torch: true, seed: 2),
+        scene(torch: true, seed: 3, glare: true, dx: 8, dy: -4),
+      ]),
+      ambientBefore: frames([scene(torch: false, seed: 4)]),
+      ambientAfter: frames([scene(torch: false, seed: 5)]),
+    );
+    // 反光在傷口上的 115～125、85～95；沒有對齊的話會偏右 8 像素。
+    for (final (x, y) in [(116, 90), (120, 90), (124, 94)]) {
+      expect(result.excluded.at(x, y), true, reason: '$x, $y');
+    }
+    expect(result.excluded.at(131, 86), false);
   });
 
   test('框內沒有傷口時不會硬找出一塊', () {

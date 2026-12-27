@@ -19,13 +19,21 @@ enum _Tool {
   bool get isTap => this == isWound || this == notWound;
 }
 
-/// 修正結果。提示點留著給之後調整門檻與模型用。
-typedef MaskEditResult = ({PixelMask mask, List<SamPoint> points});
+/// 修正結果。提示點留著給之後調整門檻與模型用；
+/// [model] 是 SAM 最近一次的輸出，回來繼續修正時要用。
+typedef MaskEditResult = ({
+  PixelMask mask,
+  List<SamPoint> points,
+  PixelMask model,
+});
 
 /// 確認並修正傷口範圍，回傳 [MaskEditResult]。
 class MaskEditScreen extends StatefulWidget {
   final Uint8List photo;
   final PixelMask automatic;
+
+  /// 回來繼續修正時，從上次的結果開始。
+  final MaskEditResult? initial;
 
   /// 上一次的範圍，只當參考。兩次拍攝位置不同，不會完全重疊。
   final PixelMask? previous;
@@ -43,6 +51,7 @@ class MaskEditScreen extends StatefulWidget {
     super.key,
     required this.photo,
     required this.automatic,
+    this.initial,
     this.previous,
     this.notice,
     this.alternative,
@@ -56,13 +65,13 @@ class MaskEditScreen extends StatefulWidget {
 class _MaskEditScreenState extends State<MaskEditScreen> {
   static const _maxUndo = 20;
 
-  late PixelMask _mask = widget.automatic.copy();
+  late PixelMask _mask = (widget.initial?.mask ?? widget.automatic).copy();
   final List<({PixelMask mask, PixelMask model, List<SamPoint> points})> _undo =
       [];
 
   /// SAM 最近一次的輸出，用來分辨哪些像素是這次提示才改變的。
-  late PixelMask _model = widget.automatic;
-  List<SamPoint> _points = const [];
+  late PixelMask _model = widget.initial?.model ?? widget.automatic;
+  late List<SamPoint> _points = widget.initial?.points ?? const [];
   bool _refining = false;
   ui.Image? _overlay;
   ui.Image? _previousOverlay;
@@ -349,7 +358,8 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
                 onPressed: _mask.count == 0 || _refining
                     ? null
                     : () => Navigator.pop<MaskEditResult>(
-                        context, (mask: _mask, points: _points)),
+                        context,
+                        (mask: _mask, points: _points, model: _model)),
                 child: const Text('範圍正確，下一步'),
               ),
             ),

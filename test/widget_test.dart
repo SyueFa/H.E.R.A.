@@ -334,7 +334,7 @@ void main() {
     final capture = await pipeline.process(shots(true), null);
     expect((capture.width, capture.height), (600, 800));
     const box = PixelRect(170, 270, 430, 530);
-    final mask = await pipeline.segment(capture, box, skin);
+    final mask = (await pipeline.segment(capture, box, skin)).mask!;
     expect(mask.count, closeTo(pi * 100 * 100, 1600));
     final m = await pipeline.measure(capture, box, skin, mask);
     expect(m.tissue[TissueClass.red], greaterThan(0.9));
