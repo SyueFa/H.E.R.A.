@@ -141,26 +141,57 @@ class PixelMask {
   /// 去掉零碎的區塊，只留下面積達到最大區塊 [ratio] 倍的（上下左右相鄰
   /// 算同一塊）。傷口可能分成好幾塊，不能只留最大的。
   PixelMask keepLargeParts(double ratio) {
+    final parts = _parts();
+    final largest = parts.fold(0, (n, p) => p.length > n ? p.length : n);
+    return _from(parts.where((p) => p.length >= largest * ratio));
+  }
+
+  /// 只留下有 [share] 以上落在 [box] 中央的區塊，中央是長寬各 [ratio] 倍的
+  /// 範圍。都不符合時不做篩選，讓使用者自己決定。
+  PixelMask keepCentralParts(PixelRect box, double ratio, double share) {
+    final dx = (box.width * (1 - ratio) / 2).round();
+    final dy = (box.height * (1 - ratio) / 2).round();
+    final center = PixelRect(
+        box.left + dx, box.top + dy, box.right - dx, box.bottom - dy);
+    final kept = _parts().where((part) =>
+        part.where((i) => center.contains(i % width, i ~/ width)).length >=
+        part.length * share).toList();
+    return kept.isEmpty ? copy() : _from(kept);
+  }
+
+  /// 從 ([x], [y]) 開始，相連且被選取的那一塊。該點沒有選取時是空的。
+  PixelMask partAt(int x, int y) {
+    final start = y * width + x;
+    return _from(data[start] == 0
+        ? const []
+        : [_region(start, Uint8List(data.length))]);
+  }
+
+  List<List<int>> _parts() {
     final seen = Uint8List(data.length);
-    final parts = <List<int>>[];
-    var largest = 0;
-    for (var start = 0; start < data.length; start++) {
-      if (data[start] == 0 || seen[start] != 0) continue;
-      final region = <int>[start], stack = <int>[start];
-      seen[start] = 1;
-      _flood(stack, (i) {
-        if (data[i] != 0 && seen[i] == 0) {
-          seen[i] = 1;
-          stack.add(i);
-          region.add(i);
-        }
-      });
-      parts.add(region);
-      if (region.length > largest) largest = region.length;
-    }
+    return [
+      for (var i = 0; i < data.length; i++)
+        if (data[i] != 0 && seen[i] == 0) _region(i, seen),
+    ];
+  }
+
+  List<int> _region(int start, Uint8List seen) {
+    final region = <int>[start];
+    seen[start] = 1;
+    final stack = <int>[start];
+    _flood(stack, (i) {
+      if (data[i] != 0 && seen[i] == 0) {
+        seen[i] = 1;
+        stack.add(i);
+        region.add(i);
+      }
+    });
+    return region;
+  }
+
+  PixelMask _from(Iterable<List<int>> parts) {
     final out = PixelMask(width, height);
     for (final part in parts) {
-      if (part.length < largest * ratio) continue;
       for (final i in part) {
         out.data[i] = 1;
       }

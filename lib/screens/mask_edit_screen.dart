@@ -41,7 +41,7 @@ class MaskEditScreen extends StatefulWidget {
   /// 自動找不到邊界時顯示的提醒。
   final String? notice;
 
-  /// 另一種方法的結果，讓使用者可以切換。
+  /// SAM 只看框框的結果，讓使用者可以切換，也是點選修正的比較基準。
   final PixelMask? alternative;
 
   /// 依提示點重新切割。沒有 SAM 時是 null，只能用筆刷修正。
@@ -70,7 +70,8 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
       [];
 
   /// SAM 最近一次的輸出，用來分辨哪些像素是這次提示才改變的。
-  late PixelMask _model = widget.initial?.model ?? widget.automatic;
+  late PixelMask _model = widget.initial?.model ?? _firstModel;
+  PixelMask get _firstModel => widget.alternative ?? widget.automatic;
   late List<SamPoint> _points = widget.initial?.points ?? const [];
   bool _refining = false;
   ui.Image? _overlay;
@@ -168,6 +169,9 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
       for (var i = 0; i < next.data.length; i++) {
         if (next.data[i] != _model.data[i]) _mask.data[i] = next.data[i];
       }
+      // 自動範圍來自膚色時，SAM 可能本來就同意使用者，前後沒有差異。
+      // 點到的那一塊仍要照使用者的意思改。
+      _applyAt(at, next, wanted: points.last.isWound);
       _model = next;
       _points = points;
       _refresh();
@@ -178,6 +182,20 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
       }
     } finally {
       if (mounted) setState(() => _refining = false);
+    }
+  }
+
+  void _applyAt(Offset at, PixelMask next, {required bool wanted}) {
+    final x = at.dx.floor(), y = at.dy.floor();
+    if (x < 0 || y < 0 || x >= _mask.width || y >= _mask.height) return;
+    final value = wanted ? 1 : 0;
+    final differs = PixelMask(_mask.width, _mask.height);
+    for (var i = 0; i < next.data.length; i++) {
+      if (next.data[i] == value && _mask.data[i] != value) differs.data[i] = 1;
+    }
+    final part = differs.partAt(x, y);
+    for (var i = 0; i < part.data.length; i++) {
+      if (part.data[i] != 0) _mask.data[i] = value;
     }
   }
 
@@ -225,7 +243,7 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
     _remember();
     setState(() {
       _mask = mask.copy();
-      _model = widget.automatic;
+      _model = _firstModel;
       _points = const [];
     });
     _refresh();
@@ -324,7 +342,7 @@ class _MaskEditScreenState extends State<MaskEditScreen> {
                     ),
                 if (widget.alternative != null)
                   ActionChip(
-                    label: const Text('改用顏色判斷的結果'),
+                    label: const Text('改用 SAM 的結果'),
                     onPressed: _refining
                         ? null
                         : () => _replaceWith(widget.alternative!),

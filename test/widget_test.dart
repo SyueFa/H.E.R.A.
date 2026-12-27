@@ -201,6 +201,38 @@ void main() {
     expect(result.mask.at(20, 100), true, reason: '筆刷修正要保留');
   });
 
+  testWidgets('自動範圍來自膚色時，點選只改點到的那一塊', (tester) async {
+    PixelMask block(int left, int right) {
+      final m = PixelMask(90, 120);
+      for (var y = 40; y < 60; y++) {
+        for (var x = left; x < right; x++) {
+          m.set(x, y, true);
+        }
+      }
+      return m;
+    }
+
+    // SAM 本來就包含右邊漏掉的部分，點了也不會改變它的輸出。
+    final color = block(10, 50), sam = block(20, 70);
+    final results = await open(
+      tester,
+      MaskEditScreen(
+        photo: photo,
+        automatic: color,
+        alternative: sam,
+        refine: (points) async => sam,
+      ),
+    );
+    final area = tester.getRect(find.byKey(const Key('mask-canvas')));
+    await tester.tapAt(area.topLeft + const Offset(60, 50) * (area.width / 90));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.text('範圍正確，下一步'));
+    await tester.pumpAndSettle();
+    final mask = (results.single! as MaskEditResult).mask;
+    expect(mask.data, block(10, 70).data, reason: '補上右邊，左邊不能被 SAM 改掉');
+  });
+
   test('SAM 輸入靠左上放置，輸出正確對回照片座標', () {
     final source = img.Image(width: 400, height: 800);
     img.fill(source, color: img.ColorRgb8(10, 20, 30));

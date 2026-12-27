@@ -33,9 +33,19 @@ abstract final class ImagingParams {
 
   // 找邊界
   static const ringExpandRatio = 0.25;
-  static const deltaEPercentile = 0.97;
+
+  /// 門檻由照片自己決定，低於這個值的色差視為皮膚本身的紋理。
   static const deltaEMin = 5.0;
-  static const deltaEMax = 20.0;
+
+  /// 算色差時亮度差只算一半，陰影才不會被當成傷口。
+  static const lightnessWeight = 0.5;
+
+  /// 框框中央這個比例的範圍一定要碰到，避免把角落的衣物或背景當成傷口。
+  static const centralRatio = 0.6;
+  static const minCentralShare = 0.10;
+
+  /// 相鄰的擦痕合併成一塊，距離是框框短邊除以這個數。
+  static const mergeDivisor = 12;
   static const maxSkinShiftDeltaE = 12.0;
   static const minRingPixels = 50;
   static const minPartRatio = 0.10;

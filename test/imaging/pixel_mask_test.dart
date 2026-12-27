@@ -17,6 +17,20 @@ List<String> show(PixelMask m) => [
     ];
 
 void main() {
+  test('只留靠近中央的區塊，都不符合時保留原樣', () {
+    final mask = PixelMask(20, 20);
+    for (final (x, y) in [(10, 10), (11, 10), (0, 0), (1, 0)]) {
+      mask.set(x, y, true);
+    }
+    const box = PixelRect(0, 0, 20, 20);
+    final kept = mask.keepCentralParts(box, 0.6, 0.1);
+    expect((kept.count, kept.at(10, 10), kept.at(0, 0)), (2, true, false));
+    final corner = mask.partAt(0, 0);
+    expect((corner.count, corner.at(1, 0)), (2, true));
+    expect(corner.keepCentralParts(box, 0.6, 0.1).count, 2);
+    expect(mask.partAt(5, 5).count, 0);
+  });
+
   test('侵蝕與膨脹', () {
     final m = parse(['.....', '.###.', '.###.', '.###.', '.....']);
     expect(show(m.erode(1)), ['.....', '.....', '..#..', '.....', '.....']);

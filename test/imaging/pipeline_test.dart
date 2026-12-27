@@ -274,6 +274,65 @@ void main() {
     expect(result.excluded.at(131, 86), false);
   });
 
+  /// 皮膚上畫好指定顏色後，用色差找邊界。
+  PixelMask outline(List<double>? Function(int x, int y) paint) {
+    final photo = scene(torch: true, hasWound: false);
+    for (final p in photo) {
+      final c = paint(p.x, p.y);
+      if (c != null) p.setRgb(c[0] * 255, c[1] * 255, c[2] * 255);
+    }
+    final frame = CaptureFrame.fromSrgb(photo);
+    final result = CaptureResult(
+        torchOnly: frame.image, excluded: frame.saturated,
+        torchRatio: 1, flatFieldApplied: false);
+    final skin = measureBaselineSkin(result, skinFrame);
+    return segmentByDeltaE(normalizeBySkin(result, box, skin)).mask;
+  }
+
+  bool inWound(int x, int y) =>
+      (x - cx) * (x - cx) + (y - cy) * (y - cy) <= radius * radius;
+
+  test('陰影和框角落的衣物不會被當成傷口', () {
+    final photo = scene(torch: true, hasWound: false);
+    final mask = outline((x, y) {
+      if (inWound(x, y)) return woundColor;
+      if (x > 145 && y < 65) return [0.1, 0.2, 0.6];
+      if (x >= 100) return null;
+      // 左側的陰影：顏色相同，亮度變暗。
+      final p = photo.getPixel(x, y);
+      return [for (final v in [p.r, p.g, p.b]) v / 255 * 0.85];
+    });
+    expect(mask.at(155, 55), false, reason: '衣物');
+    expect(mask.at(84, 125), false, reason: '陰影');
+    expect(mask.iou(truth()), greaterThan(0.9));
+  });
+
+  test('深色結痂和偏黃的傷口也找得到', () {
+    for (final color in [[0.22, 0.13, 0.10], [0.80, 0.68, 0.30]]) {
+      final mask = outline((x, y) => inWound(x, y) ? color : null);
+      expect(mask.iou(truth()), greaterThan(0.9), reason: '$color');
+    }
+  });
+
+  test('相鄰的擦痕合併成一塊', () {
+    final mask = outline(
+        (x, y) => inWound(x, y) && x % 8 < 4 ? woundColor : null);
+    // 沒有合併的話，中間有一半是空的，重疊只有 0.5 左右。
+    for (var x = 100; x < 140; x++) {
+      expect(mask.at(x, cy), true, reason: '$x');
+    }
+    expect(mask.iou(truth()), greaterThan(0.75));
+  });
+
+  test('門檻落在兩群數值之間', () {
+    final t = splitThreshold([
+      for (var i = 0; i < 100; i++) 2 + i % 3,
+      for (var i = 0; i < 40; i++) 20 + i % 5,
+    ]);
+    expect(t, inInclusiveRange(4, 20));
+    expect(splitThreshold([0, 0, 0]), 0);
+  });
+
   test('框內沒有傷口時不會硬找出一塊', () {
     final n = normalizeBySkin(capture(hasWound: false), box, baseline);
     expect(() => segmentByDeltaE(n), retake(RetakeReason.noWound));

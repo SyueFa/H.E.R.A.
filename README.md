@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS-lightgrey.svg)](https://github.com/SyueFa/H.E.R.A./blob/main)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/SyueFa/H.E.R.A./blob/main)
 
-**H.E.R.A.**（Healing Evaluation and Recognition Architecture）是一套專為邊緣裝置設計的離線智慧傷口評估系統，聚焦**急性外傷**（擦傷、割傷、燙傷等居家常見的小傷口）。App 用手機補光燈連拍來降低環境光的影響，以 MobileSAM 切出傷口邊界，再跟自己的健康皮膚比較顏色。燈號由症狀問卷、面積與顏色的變化趨勢共同決定，最後以 🟢🟡🔴 給出建議。所有運算都在手機上完成，不會上傳照片。
+**H.E.R.A.**（Healing Evaluation and Recognition Architecture）是一套專為邊緣裝置設計的離線智慧傷口評估系統，聚焦**急性外傷**（擦傷、割傷、燙傷等居家常見的小傷口）。App 用手機補光燈連拍來降低環境光的影響，跟自己的健康皮膚比較顏色，畫出傷口邊界並分析表面顏色，再用 MobileSAM 交叉檢查。燈號由症狀問卷、面積與顏色的變化趨勢共同決定，最後以 🟢🟡🔴 給出建議。所有運算都在手機上完成，不會上傳照片。
 
 > **適用範圍與免責聲明**
 > - 本系統聚焦急性外傷，**不評估**糖尿病足潰瘍、壓瘡等慢性傷口。
@@ -44,7 +44,7 @@
 flowchart TD
     A["1. 連拍<br/>無補光 → 補光 → 無補光"] --> B["2. 補光差分<br/>只留下手機補光燈的光"]
     B --> C["3. 框選傷口<br/>手動畫框（偵測模型待訓練）"]
-    C --> D["4. 找邊界<br/>MobileSAM，並用色差交叉檢查"]
+    C --> D["4. 找邊界<br/>跟健康皮膚的色差，並用 MobileSAM 交叉檢查"]
     D --> E["5. 使用者確認<br/>點選或塗抹修正"]
     E --> F["6. 量測<br/>面積與顏色比例"]
     F --> G["7. 症狀問卷"]
@@ -63,7 +63,7 @@ flowchart TD
 | --- | --- |
 | App 開發 | Flutter（Android、iOS） |
 | 相機 | `camera` 套件；Android 另有直接使用 Camera2 的進階相機（測試中，手機支援 RAW 與手動曝光時建議開啟） |
-| 邊界分割 | MobileSAM（ONNX，約 19 MB，內建於 App），以 `flutter_onnxruntime` 執行 |
+| 邊界分割 | 跟健康皮膚的色差（CIEDE2000，門檻依每張照片自動決定）為主；檢查與點選修正用 MobileSAM（ONNX，約 19 MB，內建於 App），以 `flutter_onnxruntime` 執行 |
 | 傷口定位 | YOLO 格式的 ONNX 模型，同樣以 `flutter_onnxruntime` 執行；**模型尚未訓練**，目前由使用者手動畫框 |
 | 顏色分析 | 線性 RGB、CIELAB、CIEDE2000、HSV（純 Dart） |
 | 決策邏輯 | 規則判斷，見[癒合判定決策樹](#癒合判定決策樹) |
